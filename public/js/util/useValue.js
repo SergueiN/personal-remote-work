@@ -202,3 +202,5 @@ const useStore = (key) => {
     }
     return null;
 }
+
+export {useValue, withStore, useStore};

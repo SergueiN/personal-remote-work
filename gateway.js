@@ -40,6 +40,13 @@ asset('/', './public/index.html');
 asset('/app.js', './public/app.js');
 asset('/style.css', './public/style.css');
 
+// App modules — everything under public/js/ is served at /js/... so the
+// browser can load the component tree as ES modules.
+const jsRoot = new URL('./public/js/', import.meta.url);
+for (const file of readdirSync(jsRoot, { recursive: true })) {
+  if (String(file).endsWith('.js')) asset('/js/' + file, new URL(String(file), jsRoot));
+}
+
 // noVNC (the VNC client library) — serve its core/ and vendor/ JS files
 // under /vnc/... so the browser can load them.
 const root = new URL('./node_modules/@novnc/novnc/', import.meta.url);

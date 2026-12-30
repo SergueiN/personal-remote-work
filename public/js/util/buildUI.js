@@ -120,7 +120,17 @@ const el = (tag, attributes = {}, children = [], debug = false) => (parentContai
     for(let i=0; i<keys.length; i++)
     {
         k = keys[i]
-        if(!_el_reservedKeywords[k])
+        if(_el_reservedKeywords[k])
+        {
+            continue;
+        }
+        // ARIA / data attributes have no reflected JS property in all browsers,
+        // so set them as real HTML attributes instead of expando properties.
+        if(/^(aria-|data-)/.test(k) || k == "role" || k == "for")
+        {
+            element.setAttribute(k, attributes[k])
+        }
+        else
         {
             element[k] = attributes[k]
         }
@@ -227,4 +237,6 @@ const _img = (attr) => el('img', attr);
 const _p = (attr, children = []) => el('p', attr, children);
 const _b = (attr, children = []) => el('b', attr, children);
 const _pre = (attr, children = []) => el('pre', attr, children);
+
+export {buildUI, el, useRef, _div, _button, _table, _tr, _td, _th, _thead, _tbody, _radio, _text, _checkbox, _hidden, _input, _label, _span, _a, _h1, _h2, _h3, _h4, _h5, _h6, _select, _option, _ul, _ol, _li, _hr, _br, _form, _textarea, _strong, _center, _img, _p, _b, _pre};
 
