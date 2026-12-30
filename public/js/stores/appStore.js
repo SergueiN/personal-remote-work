@@ -25,8 +25,8 @@ export const MakeAppStore = () => {
     const desktop = createDesktopController({state, refs});
 
     return {
-        state,
-        ...refs,
+        state,   // reactive useValue values only
+        refs,    // DOM handles, kept as one nested object (never spread)
         ...desktop,
         showGuide: () => refs.guide.current?.showModal(),
     };

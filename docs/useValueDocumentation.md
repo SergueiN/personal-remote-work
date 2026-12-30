@@ -184,7 +184,18 @@ _hidden(attr, children)     // <input type="hidden">
 _select(attr, children)     // use with _option children
 _option(attr, children)
 _textarea(attr, children)
+_main(attr, children)        // <main>
+_small(attr, children)       // <small>
+_section(attr, children)     // <section>
+_nav(attr, children)         // <nav>
+_dialog(attr, children)      // <dialog>
 ```
+
+**Missing a tag?** Do *not* sprinkle raw `el('tag', ...)` calls through the
+component files. Add a `_tag` helper at the **end of `public/js/util/buildUI.js`**
+(next to the other helpers, before the final `export {...}`), add it to that
+export list, and add it to the list above. Components should only ever import
+named tag helpers (`_div`, `_main`, …), never `el` itself.
 
 ### `useRef(initialValue = null)` → `{current: initialValue}`
 
@@ -444,7 +455,33 @@ for (const gridStore of jobItemGridStores) {
 }
 ```
 
-### 5.6 Reading the DOM with refs
+### 5.6 Store shape: `state` vs `refs` (never spread refs)
+
+A store bundles two different kinds of members, and they must stay separated:
+
+- **`state`** — reactive `useValue` objects (plus plain derived data). These are
+  what view regions subscribe to.
+- **`refs`** — `useRef` holders for direct DOM access. These are *not* reactive.
+
+**Return `refs` as one nested object — never `...refs` into the store.**
+Spreading flattens DOM handles into the store's top level, where they are
+indistinguishable from actions and state keys, invites accidental collisions
+(e.g. a future `state` key named like a ref), and breaks the "one object per
+concern" readability rule:
+
+```js
+// WRONG — refs get flattened into the store:
+return { state, ...refs, ...actions };
+
+// RIGHT — refs stay grouped and addressable as store.refs.*:
+return { state, refs, ...actions };
+// usage:  ref: store.refs.code   —  store.refs.typing.current.value
+```
+
+The same rule applies inside any sub-factory: pass the whole `refs` object down
+(`createDesktopController({state, refs})`), never its pieces.
+
+### 5.7 Reading the DOM with refs
 
 ```js
 state.jobItems = items.map((item) => ({...item, selectionCheckbox: useRef(null)}));
@@ -453,6 +490,35 @@ _checkbox({ref: row.selectionCheckbox, onChange: (e) => onItemSelectionChange(in
 // later in an action:
 row.checkboxContainer.current.scrollIntoView();
 ```
+
+### 5.8 View switching is the page component's job (P14)
+
+**The page component (`page.js`) owns the page-level view switcher.** Section
+components (WelcomeScreen, SessionScreen, …) are *passive content*: they render
+what they are told to render and never decide whether they are visible. The
+switcher is one `View.render` in `page.js`, using `&&` so the inactive branch
+is a falsy child (P9) and simply disappears:
+
+```js
+// page.js — the decision lives HERE, before the section is even called:
+View.render((view) => [
+    (view == "WELCOME" && WelcomeScreen(store)),
+    (view == "SESSION" && SessionScreen(store)),
+])
+
+// welcome.js / session.js — passive content, no View check inside:
+export const WelcomeScreen = (store) => [_main({id: 'welcome'}, [...])];
+```
+
+Why: if each section guards itself (`View.render(v => v == "X" ? content : null)`),
+the render/visibility logic is scattered across every section file, the page
+component can't see at a glance which screens exist, and every section keeps a
+live subscription even while hidden. One switcher in `page.js` keeps the routing
+visible in one place.
+
+**Exception — component-internal toggles** (a keyboard bar inside the session,
+a details panel inside a card) *are* allowed to own their `value.render` region:
+they are not page-level views, they are part of the section's own content.
 
 ---
 
@@ -500,7 +566,11 @@ content of that container. Don't rely on existing DOM inside it.
 
 **P9 — Falsy child skipping.** `false`, `null`, `undefined`, `""` children are
 skipped; `0` renders as `"0"`. Use `cond && _div(...)` for conditional children —
-the `false` case disappears cleanly.
+the `false` case disappears cleanly. This also applies **inside `value.render(fn)`
+arrays**: the three array-drawing loops (`buildUI`, `el`, `useValue.set`) all skip
+falsy entries, so the page-level switcher idiom from §5.8 —
+`View.render(view => [(view == "A" && SectionA(store)), (view == "B" && SectionB(store))])` —
+works as-is.
 
 **P10 — `set(value, false)` suppresses the UI update.** Useful for batching:
 update several values, then let the last `set` (or an explicit one) refresh.
@@ -516,11 +586,18 @@ always go through `.get()`, never capture a stale local.
 module state (single-threaded browser assumptions). Don't load two copies of
 these files, and don't expect isolation between scripts.
 
+**P13 — Don't spread `refs` into the store.** If the store factory creates a separate `refs` object for `useRef` holders, return it nested (`{state, refs, ...actions}`), never as `...refs`. Flattened DOM handles mix with actions/state keys, can collide with future `state` keys, and make the store's shape unreadable. See §5.6.
+
+**P14 — Sections must not decide whether they are visible.** The page-level view switcher belongs to `page.js` (one `View.render` with `(view == "X" && Section(store))` children). A section component that wraps itself in `View.render(v => v == "X" ? … : null)` scatters routing logic, hides which screens exist from the page component, and keeps subscriptions alive while hidden. Component-internal toggles (keyboard bar, etc.) are fine inside their section. See §5.8.
+
 ---
 
 ## 7. Checklist before you ship a feature
 
 - [ ] New UI state → `useValue` inside a store factory, not a free global.
+- [ ] Store shape → reactive values under `state`, DOM handles under one nested `refs` object; never `...refs` (P13, §5.6).
+- [ ] Tags → named tag helpers only; a missing tag gets a new `_tag` at the end of buildUI.js + export + docs, not a raw `el()` call (§3).
+- [ ] View switching → decided in `page.js` before the section is called; sections are passive content (P14, §5.8).
 - [ ] Each reactive region: one wrapper element + one `value.render(fn)` inside it.
 - [ ] `fn` returns `null` | builder | builder[] — always explicitly.
 - [ ] `fn` rebuilds the *whole* wrapper content (buttons included).

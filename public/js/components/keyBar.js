@@ -1,4 +1,4 @@
-import {el, _button, _input} from '../util/buildUI.js';
+import {_div, _button, _input} from '../util/buildUI.js';
 
 const PSEUDO_KEYS = [
     [65307, 'Esc'],
@@ -11,7 +11,7 @@ const PSEUDO_KEYS = [
 // KeyboardOpen value toggles; onLoad re-attaches the manual DOM listeners.
 export const KeyBar = (store) => {
     return [
-        el('div', {id: 'keys', ref: store.keys, onLoad: () => store.attachKeyBarPointerPrevention()}, [
+        _div({id: 'keys', ref: store.refs.keys, onLoad: () => store.attachKeyBarPointerPrevention()}, [
             ...PSEUDO_KEYS.map(([keysym, label]) =>
                 _button({onClick: () => store.sendKey(keysym)}, [label])
             ),
@@ -23,7 +23,7 @@ export const KeyBar = (store) => {
                 autocapitalize: 'off',
                 spellcheck: false,
                 autocorrect: 'off',
-                ref: store.typing,
+                ref: store.refs.typing,
                 onLoad: () => store.attachTypingHandlers(),
             }),
         ])

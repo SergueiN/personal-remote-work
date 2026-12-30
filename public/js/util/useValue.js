@@ -102,6 +102,8 @@ const useValue = (defaultValue) => {
                     let flattened = dom.flat(Infinity)
                     for(let j=0; j < flattened.length; j++)
                     {
+                        // P9: falsy children are skipped (e.g. `(view == "X" && Section(store))`)
+                        if(!flattened[j] && flattened[j] !== 0) continue;
                         flattened[j](entryPoint.containerElement)
                     }
                 }
