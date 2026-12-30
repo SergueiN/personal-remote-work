@@ -1,0 +1,20 @@
+{
+  "name": "mint-remote",
+  "version": "1.0.0",
+  "description": "Private phone access to your active Linux X11 desktop via Tailscale Serve",
+  "scripts": {
+    "start": "sudo -v && concurrently --raw --kill-others \"node server.js\" \"sudo -n tailscale serve 4317\"",
+    "test": "node --test"
+  },
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@novnc/novnc": "^1.7.0",
+    "concurrently": "^10.1.0",
+    "ws": "^8.23.4"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}

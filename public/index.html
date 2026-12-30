@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0b191a">
+  <title>Mint Remote</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="welcome">
+    <form id="pair" method="post">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="28" height="19" rx="4"/><path d="M11 28h10m-5-5v5M9 16l5-5 4 4 5-5"/></svg>
+        Mint Remote
+      </div>
+      <h1>Connect to your PC</h1>
+      <p>Enter the 12 digits shown in the Linux terminal where you started Mint Remote.</p>
+      <label for="code">Access code</label>
+      <input id="code" type="password" autocomplete="off" inputmode="numeric" maxlength="14" placeholder="0000 0000 0000" required>
+      <button id="connect" disabled>Connect</button>
+      <div id="message" role="status">Loading desktop viewer…</div>
+      <small>Private connection via Tailscale</small>
+    </form>
+  </main>
+  <section id="session" hidden>
+    <div id="screen" aria-label="Remote desktop"></div>
+    <div id="keys" hidden>
+      <button data-key="65307">Esc</button><button data-key="65289">Tab</button>
+      <button data-key="65288">⌫</button><button data-key="65293">Enter</button>
+      <input aria-label="Type on PC" id="typing" placeholder="Type on PC" autocomplete="off" autocapitalize="off" spellcheck="false" autocorrect="off">
+    </div>
+    <nav>
+      <button id="zoom" aria-pressed="false">Zoom</button>
+      <button id="keyboard" aria-pressed="false">Keyboard</button>
+      <button id="help">Help</button>
+      <button id="end">End</button>
+    </nav>
+  </section>
+  <dialog id="guide">
+    <h2>Touch controls</h2>
+    <p>Tap to click. Double tap to open. Hold to right-click. Scroll with two fingers.</p>
+    <p>In fit mode, drag to move items. In zoom mode, drag to pan around the desktop. Tap Fit to return.</p>
+    <p>Tap a text field on your PC, then Keyboard. Characters go straight to the PC.</p>
+    <form method="dialog"><button>Got it</button></form>
+  </dialog>
+</body>
+</html>

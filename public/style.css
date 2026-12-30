@@ -1,0 +1,32 @@
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;color:#ecf6f4;background:#0b191a;--mint:#88f0c1}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body,h1,h2,p{margin:0}
+#welcome{display:grid;min-height:100dvh;place-items:center;padding:24px;background:radial-gradient(ellipse at 18% 0%,#183935,transparent 61%)}
+#pair{width:min(100%,360px);min-width:0}
+.brand{display:flex;align-items:center;gap:10px;color:var(--mint);font-weight:650;font-size:18px;margin-bottom:40px}
+svg{width:34px}
+h1{font-size:clamp(25px,7vw,31px);line-height:1.2;letter-spacing:-1px}
+p{color:#b6cbca;margin:12px 0 24px}
+input,button{border:1px solid transparent;border-radius:12px;font:inherit;min-height:46px;padding:9px 12px;min-width:0}
+input{background:#102324;border-color:#47615f;color:white}
+input:focus,button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+button{cursor:pointer;background:#203435;color:#f3faf9;touch-action:manipulation;font-weight:600}
+button:disabled{opacity:.6}
+#connect,dialog button,button[aria-pressed=true]{background:var(--mint);color:#0d2521}
+#connect,#code,dialog button{width:100%;min-height:52px}
+#code{font:21px monospace;text-align:center;letter-spacing:3px;margin:8px 0 16px}
+label,small,#message{font-size:14px}
+#message{margin:12px 0;min-height:24px;text-align:center;color:#ffd4be}
+small{display:block;text-align:center;color:#9eb7b4}
+#session{position:fixed;inset:0;height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto auto;background:#040a0b;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#screen{min-width:0;min-height:0;overflow:hidden;touch-action:none}
+nav,#keys{display:flex;justify-content:center;gap:6px;background:#0b191a;padding:7px;font-size:14px}
+nav{grid-row:3}
+nav button,#keys button{padding:6px;flex:1 1 auto;max-width:165px}
+#keys{flex-wrap:wrap;padding-bottom:0}
+#typing{font-size:16px;flex:1 1 110px;max-width:330px}
+#end{color:#ffc3bc;background:#472526}
+dialog{width:min(90%,380px);padding:24px;border:1px solid #385251;border-radius:20px;background:#102324}
+dialog::backdrop{background:#000a}
+@media(max-height:460px){.brand{margin-bottom:14px}#welcome{padding-block:16px}#message{margin:5px 0}nav,#keys{padding:3px}nav button,#keys button,#typing{min-height:38px}}
