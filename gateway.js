@@ -1,32 +1,91 @@
+/**
+ * gateway.js — the local HTTP + WebSocket server behind the remote desktop.
+ *
+ * Two responsibilities:
+ *   1. Serve the pairing web app (public/ + noVNC) over HTTP.
+ *   2. Accept a WebSocket upgrade at /screen and pipe raw bytes between the
+ *      browser and the TigerVNC Unix socket (a transparent byte bridge).
+ *
+ * Who can reach it:
+ *   server.js listens on 127.0.0.1:4317 and `tailscale serve` puts that
+ *   behind https://<machine>.<tailnet>.ts.net. Requests only pass if they
+ *   arrive with a Tailscale identity header matching the expected login, and
+ *   after the user has typed the correct access code.
+ *
+ * Auth flow:
+ *   POST /pair with the 12-digit code  →  sets a short-lived HttpOnly cookie
+ *   WebSocket upgrade with that cookie   →  bridged to the desktop
+ */
+
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, createWebSocketStream } from 'ws';
 
-// Only serve explicitly selected browser assets. Never resolve an HTTP path on disk.
+/* ------------------------------------------------------------------ *
+ * Static assets: read once at startup into memory and served by exact URL.
+ *
+ * This is intentionally a lookup table, never a path resolution against the
+ * filesystem — an attacker can't walk out of the web root with ../ tricks.
+ * ------------------------------------------------------------------ */
 const assets = new Map();
+
 function asset(url, file) {
   const mime = url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html';
   assets.set(url, { mime, data: readFileSync(new URL(file, import.meta.url)) });
 }
+
+// The pairing page and its own script/style.
 asset('/', './public/index.html');
 asset('/app.js', './public/app.js');
 asset('/style.css', './public/style.css');
+
+// noVNC (the VNC client library) — serve its core/ and vendor/ JS files
+// under /vnc/... so the browser can load them.
 const root = new URL('./node_modules/@novnc/novnc/', import.meta.url);
 for (const dir of ['core', 'vendor']) {
-  for (const file of readdirSync(new URL(dir + '/', root), {recursive: true})) {
+  for (const file of readdirSync(new URL(dir + '/', root), { recursive: true })) {
     if (file.endsWith('.js')) asset('/vnc/' + dir + '/' + file, new URL(dir + '/' + file, root));
   }
 }
 
-export function gateway({host, login, code, openDesktop, onStatus = () => {}}) {
-  const origin = 'https://' + host;
-  const allowed = req => req.headers['tailscale-user-login'] === login &&
-    req.headers.host === host;
-  const secret = Buffer.from(code);
-  let ticket, active;
-  const failures = [];
-  const server = createServer({requestTimeout: 10000, headersTimeout: 8000}, async (req, res) => {
+/**
+ * Create the gateway.
+ *
+ * @param {object}  opts
+ * @param {string}  opts.host        MagicDNS hostname of this PC (xxx.ts.net).
+ * @param {string}  opts.login       Expected Tailscale login name (identity check).
+ * @param {string}  opts.code        Access code the user must type on the phone.
+ * @param {Function} opts.openDesktop Called per connection; must return a
+ *                                    net.Socket connected to the VNC Unix socket.
+ * @param {Function} [opts.onStatus] Invoked with true/false on connect/disconnect.
+ * @returns {http.Server} the underlying HTTP server (with extra stopSharing method).
+ */
+export function gateway({ host, login, code, openDesktop, onStatus = () => {} }) {
+  const origin = 'https://' + host; // the only Origin we trust
+
+  /**
+   * Identity gate: Tailscale Serve adds a `tailscale-user-login` header to
+   * every request it forwards. We require it to match this PC's owner and
+   * require the Host header to be the MagicDNS name (blocks any proxy or
+   * local page hitting us on another hostname).
+   */
+  const allowed = req =>
+    req.headers['tailscale-user-login'] === login && req.headers.host === host;
+
+  const secret = Buffer.from(code); // the access code as bytes to compare against
+
+  let ticket;    // {value, until} — one-time pairing token issued after a correct code
+  let active;    // the one WebSocket currently bridging to the desktop (single viewer)
+  const failures = []; // timestamps of failed code attempts, for rate limiting
+
+  /* ---------------------------- HTTP server ---------------------------- */
+
+  const server = createServer({ requestTimeout: 10000, headersTimeout: 8000 }, async (req, res) => {
+    // Lock-down headers on every response:
+    //  - no caching (the page carries the session cookie semantics)
+    //  - no MIME sniffing, no referrer leakage
+    //  - strict CSP: scripts/styles only from us; WebSocket only to our host
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -34,52 +93,99 @@ export function gateway({host, login, code, openDesktop, onStatus = () => {}}) {
       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
       "img-src 'self' data: blob:; connect-src 'self' wss://" + host +
       "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+
     function reply(status, body = '') {
-      res.writeHead(status, {'Content-Type':'text/plain; charset=utf-8'});
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end(body);
     }
-    if (!allowed(req)) return reply(403, 'Use the private Tailscale Serve address and the same untagged account as the PC.');
+
+    // Every request must come through Tailscale Serve as the right user.
+    if (!allowed(req)) {
+      return reply(403, 'Use the private Tailscale Serve address and the same untagged account as the PC.');
+    }
+
+    // Exact-URL static asset lookup (see the assets Map above).
     const item = assets.get(req.url);
     if (req.method === 'GET' && item) {
-      res.writeHead(200, {'Content-Type': item.mime + '; charset=utf-8'});
+      res.writeHead(200, { 'Content-Type': item.mime + '; charset=utf-8' });
       return res.end(item.data);
     }
+
+    // Anything else must be the pairing endpoint.
     if (req.method !== 'POST' || req.url !== '/pair') return reply(404);
+
+    // Only accept pairing from our own origin (extra CSRF-style check).
     if (req.headers.origin !== origin) return reply(403);
+
+    // The body must be exactly the code's length; avoids processing junk.
     if (Number(req.headers['content-length']) !== secret.length) return reply(400);
+
     let input = '';
     try {
       for await (const part of req) input += part.toString('utf8');
-    } catch { return reply(400); }
+    } catch {
+      return reply(400); // malformed body
+    }
+
+    // Rate limiting: keep at most 5 failures per rolling minute, per server.
     const now = Date.now();
     while (failures.length && failures[0] < now - 60000) failures.shift();
     if (failures.length >= 5) return reply(429);
+
+    // Constant-time comparison so response timing doesn't leak the code.
     const received = Buffer.from(input);
     if (received.length !== secret.length || !timingSafeEqual(received, secret)) {
       failures.push(now);
       return reply(401);
     }
+
+    // Correct code — but only one viewer at a time; reject a second session.
     if (active) return reply(409);
-    ticket = {value: randomBytes(32).toString('hex'), until: now + 30000};
+
+    // Issue a single-use ticket valid for 30 seconds. The WebSocket upgrade
+    // must present it via cookie before it expires; then it is consumed.
+    ticket = { value: randomBytes(32).toString('hex'), until: now + 30000 };
     res.setHeader('Set-Cookie', '__Host-bridge=' + ticket.value +
       '; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Strict');
-    reply(204);
+    reply(204); // pairing done — the phone's JS now opens the WebSocket
   });
-  const wss = new WebSocketServer({noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024});
+
+  /* ------------------------- WebSocket upgrade ------------------------- */
+
+  // noServer mode: we handle 'upgrade' ourselves and only complete the
+  // handshake after validating ticket + identity.
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
+
   server.on('upgrade', (req, socket, head) => {
+    // If the client vanishes mid-handshake, don't crash the server.
     socket.on('error', () => socket.destroy());
+
     const cookies = (req.headers.cookie || '').split(/;\s*/);
-    if (!allowed(req) || req.headers.origin !== origin || req.url !== '/screen' ||
-        active || !ticket || Date.now() >= ticket.until ||
-        !cookies.includes('__Host-bridge=' + ticket.value)) {
+
+    // Gate the upgrade on: Tailscale identity, origin, exact path, no existing
+    // session, a fresh unused ticket, and the ticket arriving as a cookie.
+    if (
+      !allowed(req) ||
+      req.headers.origin !== origin ||
+      req.url !== '/screen' ||
+      active ||
+      !ticket ||
+      Date.now() >= ticket.until ||
+      !cookies.includes('__Host-bridge=' + ticket.value)
+    ) {
       return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     }
-    ticket = null;
+
+    ticket = null; // consume the ticket: one upgrade per successful pairing
+
     wss.handleUpgrade(req, socket, head, ws => {
-      active = ws;
-      const desk = openDesktop();
-      const stream = createWebSocketStream(ws);
+      active = ws; // this becomes the single allowed viewer
+
+      const desk = openDesktop(); // Unix-socket connection to X0tigervnc
+      const stream = createWebSocketStream(ws); // treat the WebSocket as a stream
       const end = () => { desk.destroy(); ws.terminate(); };
+
+      // Liveness check: ping every 20s; if no pong arrives, tear down.
       let alive = true;
       ws.on('pong', () => { alive = true; });
       const ping = setInterval(() => {
@@ -87,7 +193,10 @@ export function gateway({host, login, code, openDesktop, onStatus = () => {}}) {
         alive = false;
         ws.ping();
       }, 20000);
+
+      // Hard cap on session length: 4 hours, even if everything looks healthy.
       const limit = setTimeout(end, 4 * 60 * 60 * 1000);
+
       ws.on('error', end);
       desk.on('error', end);
       stream.on('error', end);
@@ -96,18 +205,28 @@ export function gateway({host, login, code, openDesktop, onStatus = () => {}}) {
         clearInterval(ping);
         clearTimeout(limit);
         desk.destroy();
-        active = null;
+        active = null; // allow the next pairing
         onStatus(false);
       });
+
       onStatus(true);
+
+      // The bridge: bytes in from the browser go to VNC, bytes from VNC go to
+      // the browser. No VNC protocol interpretation happens here.
       desk.pipe(stream).pipe(desk);
     });
   });
+
+  /* ----------------------------- shutdown ------------------------------ */
+
+  // Called by server.js on Ctrl+C / fatal error: invalidate the ticket,
+  // drop the active viewer, close the listener and any lingering connections.
   server.stopSharing = () => {
     ticket = null;
     active?.terminate();
     server.close();
     server.closeAllConnections();
   };
+
   return server;
 }
