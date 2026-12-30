@@ -1,0 +1,1 @@
+Before you do any work, read the documentation in "./docs/useValueDocumentation.md" to understand how to do UI work. Also, when you are working on a task, do not make any decisions or assumtions on your own. If you need to make a decision or need extra context, always ask the user first.
