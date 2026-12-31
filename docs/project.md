@@ -39,13 +39,12 @@ phone browser ──HTTPS──▶ Tailscale Serve ──▶ gateway (127.0.0.1:
 | `public/js/components/page.js` | Outermost component. Creates the one app store and owns the **page-level view switcher** (`View.render` → WELCOME / CODE / SESSION). |
 | `public/js/components/welcome.js` | Default screen: password form + always-visible "Use the 12-digit access code instead" button. Exports `BRAND_SVG` (reused by codePage). |
 | `public/js/components/codePage.js` | Code screen: 12-digit code input + optional new-password box. |
-| `public/js/components/session.js` | Live session screen (viewport, nav bar, key bar). |
-| `public/js/components/guide.js` | `<dialog>` help overlay. |
-| `public/js/components/keyBar.js`, `navBar.js` | Session soft-keyboard / nav buttons. |
-| `public/js/stores/appStore.js` | The single long-lived app store (`MakeAppStore`): reactive state under `state`, DOM handles under `refs`, controller actions spread in, plus `showGuide` / `showCodePage`. |
+| `public/js/components/session.js` | Live session screen (viewport + floating settings gear / widget-picker dialog). |
+| `public/js/components/settings.js` | Session-only floating gear button (tap = open popup, drag = reposition, position persisted) + widget-picker `<dialog>` with inert widget toggles and the red "End Connection" button. |
+| `public/js/stores/appStore.js` | The single long-lived app store (`MakeAppStore`): reactive state under `state`, DOM handles under `refs`, controller actions spread in, plus `toggleWidget` / `showCodePage`. |
 | `public/js/vnc/desktop.js` | `createDesktopController({state, refs, rightClickHoldMs, cursorSize})` — owns the RFB connection, pairing fetches, key/text sending, viewport sizing. The only module that talks to the server auth endpoint. |
 | `public/js/vnc/touchNav.js` | `createTouchNavigator({getRemote, holdMs})` — the session-screen touch gesture layer: whole screen as a trackpad, tap/hold clicks, pinch zoom with cursor-anchored viewport (see §4). |
-| `public/js/util/` | `useValue.js`, `buildUI.js` (the UI framework — see `useValueDocumentation.md`), `api.js`, `scriptLoader.js`. |
+| `public/js/util/` | `useValue.js`, `buildUI.js` (the UI framework — see `useValueDocumentation.md`), `api.js`, `scriptLoader.js`, `storage.js` (namespaced `mint.*` localStorage helper for persisted client settings). |
 | `.env` | Optional, gitignored. `MINT_PASSWORD=<pw>` seeds the in-memory password cache at startup; `MINT_RIGHT_CLICK_HOLD=<seconds>` (default 0.9) sets the touch long-press time for a right-click; `MINT_CURSOR_SIZE=<remote px>` (default 32) sets the drawn cursor size in remote-desktop pixels. |
 
 ## 3. Auth: the two login modes
@@ -84,19 +83,24 @@ Everything follows the patterns in `useValueDocumentation.md` (§5.8 / P14):
 
 - **One store** (`appStore.js`) created once at bootstrap, passed as a prop.
   - `state`: `View` (`"WELCOME" | "CODE" | "SESSION"`), `Message`,
-    `IsConnecting`, `KeyboardOpen`.
+    `IsConnecting`, `Widgets` (`{keyboard, mouseButtons, fps}` — toggles
+    shown in the session settings popup; the widgets themselves are **not
+    implemented yet**, the flags are inert by design).
   - `rightClickHoldMs` and `cursorSize` are read from `window.MINT_CONFIG` (served by the
     gateway as the generated `/config.js`, sourced from the `.env` value,
     default 900 ms) and passed into the desktop controller.
-  - `refs`: `screen`, `code`, `password`, `typing`, `guide`, `session`, `keys`
-    (kept as one nested object, never spread).
+  - `refs`: `screen`, `code`, `password`, `session`, `settingsButton`,
+    `settingsDialog` (kept as one nested object, never spread).
 - **View switching lives only in `page.js`** — sections are passive content:
   `View.render(view => [(view == "X" && Section(store)), ...])`.
 - **Controllers** (like `createDesktopController`) receive `{state, refs}`,
   own all server/protocol interaction, and mutate state through the store's
   `useValue`s; they never touch the DOM except through refs.
 - Form submits are attached manually in `onLoad` (`attachPasswordSubmit` /
-  `attachCodeSubmit`) because only `click`/`change` are wired by the tag helpers.
+  `attachCodeSubmit`) because only `click`/`change` are wired by the tag
+  helpers. The floating gear button's tap-vs-drag gesture (`settings.js`)
+  likewise attaches raw pointer events from `onLoad`; its position persists
+  in localStorage (`mint.settingsButtonPos` via `util/storage.js`).
 
 ### Touch navigation model (`touchNav.js`)
 
@@ -165,6 +169,10 @@ Implementation notes (this module intentionally uses noVNC 1.7 internals):
 10. Client gesture tuning (`rightClickHoldMs`, `cursorSize`) flows `.env` →
     `server.js` → `gateway()` → generated `/config.js` (`window.MINT_CONFIG`)
     → store → desktop controller → touch navigator.
+11. Persisted client settings go through `public/js/util/storage.js`
+    (namespaced `mint.*`, JSON, best-effort). Currently only the floating
+    gear button's position (`mint.settingsButtonPos`); widget toggles are
+    intentionally in-memory only until the widgets exist.
 
 ## 6. Commands
 

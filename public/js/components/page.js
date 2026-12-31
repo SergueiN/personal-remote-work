@@ -4,7 +4,6 @@ import {MakeAppStore} from '../stores/appStore.js';
 import {WelcomeScreen} from './welcome.js';
 import {CodeScreen} from './codePage.js';
 import {SessionScreen} from './session.js';
-import {GuideDialog} from './guide.js';
 
 // Outermost component: creates the one app store and mounts everything into
 // #app. The store is passed down as a prop (siblings share one long-lived
@@ -26,7 +25,6 @@ export const PageLayout = withStore("appStore", MakeAppStore, ({store}) => {
                 (view == "SESSION" && SessionScreen(store)),
             ])
         ]),
-        GuideDialog(store),
     ])();
 
     return [];

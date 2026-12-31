@@ -9,7 +9,9 @@ export const MakeAppStore = () => {
         View: useValue("WELCOME"),        // "WELCOME" | "CODE" | "SESSION"
         Message: useValue(""),              // status line under the pair form
         IsConnecting: useValue(false),    // disables the Connect button
-        KeyboardOpen: useValue(false),
+        // Widget toggles shown in the settings popup. The widgets themselves
+        // are not implemented yet — these flags are inert by design for now.
+        Widgets: useValue({keyboard: false, mouseButtons: false, fps: false}),
     };
 
     // Touch long-press (right-click) time in ms, from the server's /config.js
@@ -25,13 +27,12 @@ export const MakeAppStore = () => {
     const cursorSize = Number.isFinite(cursor) && cursor > 0 ? cursor : 32;
 
     const refs = {
-        screen: useRef(null),   // #screen — the element the RFB client paints into
-        code: useRef(null),     // #code — access-code input (CODE page)
-        password: useRef(null), // #password — password input (WELCOME and CODE pages)
-        typing: useRef(null),   // #typing — "Type on PC" input
-        guide: useRef(null),    // <dialog id="guide">
-        session: useRef(null),  // #session section (viewport sizing)
-        keys: useRef(null),     // #keys bar
+        screen: useRef(null),          // #screen — the element the RFB client paints into
+        code: useRef(null),            // #code — access-code input (CODE page)
+        password: useRef(null),        // #password — password input (WELCOME and CODE pages)
+        session: useRef(null),          // #session section (viewport sizing)
+        settingsButton: useRef(null),  // floating gear button (SESSION)
+        settingsDialog: useRef(null),  // <dialog id="settings"> (SESSION)
     };
 
     const desktop = createDesktopController({state, refs, rightClickHoldMs, cursorSize});
@@ -40,7 +41,7 @@ export const MakeAppStore = () => {
         state,   // reactive useValue values only
         refs,    // DOM handles, kept as one nested object (never spread)
         ...desktop,
-        showGuide: () => refs.guide.current?.showModal(),
+        toggleWidget: (key) => state.Widgets.set({...state.Widgets.get(), [key]: !state.Widgets.get()[key]}),
         showCodePage: () => state.View.set("CODE"),
     };
 };

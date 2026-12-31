@@ -1,5 +1,4 @@
 import RFB from '/vnc/core/rfb.js';
-import Keysyms from '/vnc/core/input/keysymdef.js';
 import {createTouchNavigator} from './touchNav.js';
 
 const PAIR_ERRORS = {
@@ -14,11 +13,8 @@ const PAIR_401 = {
     code: 'Incorrect code. Check the PC terminal.',
 };
 
-const BACKSPACE = 0xff08;
-const ENTER = 0xff0d;
-
-// Owns everything about the live VNC session: the RFB connection, pairing,
-// key/text sending and the soft-keyboard viewport sizing. All UI state changes
+// Owns everything about the live VNC session: the RFB connection and pairing.
+// All UI state changes
 // go through the store's useValue objects, so the view regions re-render
 // surgically — this module never touches the DOM except through refs.
 export const createDesktopController = ({state, refs, rightClickHoldMs, cursorSize}) => {
@@ -49,13 +45,11 @@ export const createDesktopController = ({state, refs, rightClickHoldMs, cursorSi
         const old = remote;
         remote = null;
         old?.disconnect();
-        refs.guide.current?.close();
         // Only leave the session screen for the welcome screen when we were
         // actually in a session; a failed pairing stays on its own page.
         if (state.View.get() === "SESSION") state.View.set("WELCOME");
         state.Message.set(message);
         state.IsConnecting.set(false);
-        state.KeyboardOpen.set(false);
         touchNav.detach();
     };
 
@@ -123,57 +117,6 @@ export const createDesktopController = ({state, refs, rightClickHoldMs, cursorSi
         submitPair({code, password: String(rawPassword ?? '')});
     };
 
-    /* ---- nav controls ---- */
-
-    const toggleKeyboard = () => {
-        const open = !state.KeyboardOpen.get();
-        state.KeyboardOpen.set(open);
-        // The #keys region was rebuilt synchronously by set(); focus the fresh input.
-        if (open) refs.typing.current?.focus();
-    };
-
-    /* ---- sending keys / text to the PC ---- */
-
-    const sendKey = (keysym) => remote?.sendKey(keysym);
-
-    const sendText = () => {
-        const input = refs.typing.current;
-        if (!input) return;
-        const text = input.value;
-        input.value = '';
-        for (const character of text) remote?.sendKey(Keysyms.lookup(character.codePointAt(0)));
-    };
-
-    // Only click/change are wired by el(); these DOM events need manual attach.
-    // Called from onLoad every time the input is rebuilt.
-    const attachTypingHandlers = () => {
-        const input = refs.typing.current;
-        if (!input) return;
-        input.onbeforeinput = event => {
-            if (event.inputType === 'deleteContentBackward') {
-                event.preventDefault();
-                remote?.sendKey(BACKSPACE);
-            }
-        };
-        input.onkeydown = event => {
-            if (event.key === 'Enter' && !event.isComposing) {
-                event.preventDefault();
-                remote?.sendKey(ENTER);
-            }
-        };
-        input.oninput = event => { if (!event.isComposing) sendText(); };
-        input.oncompositionend = () => queueMicrotask(sendText);
-    };
-
-    // Prevent focus/selection flicker when tapping the pseudo-keyboard buttons.
-    const attachKeyBarPointerPrevention = () => {
-        const bar = refs.keys.current;
-        if (!bar) return;
-        bar.addEventListener('pointerdown', event => {
-            if (event.target.closest('button')) event.preventDefault();
-        });
-    };
-
     // Only click/change are wired by el(); form submits need manual attach.
     // Called from onLoad every time the corresponding form is rebuilt.
     const attachPasswordSubmit = () => {
@@ -200,10 +143,5 @@ export const createDesktopController = ({state, refs, rightClickHoldMs, cursorSi
         attachPasswordSubmit,
         attachCodeSubmit,
         end,
-        toggleKeyboard,
-        sendKey,
-        sendText,
-        attachTypingHandlers,
-        attachKeyBarPointerPrevention,
     };
 };
