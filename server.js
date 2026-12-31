@@ -94,10 +94,13 @@ if (
 }
 
 /* ------------------------------------------------------------------ *
- * 3. Optional .env default password + generate the access code.
+ * 3. Optional .env defaults + generate the access code.
  *
  * A .env file next to this script may define MINT_PASSWORD; it is loaded
  * into memory at startup as the one cached password (never written back).
+ * It may also define MINT_RIGHT_CLICK_HOLD (seconds, default 0.9): how long
+ * a finger must stay in one spot on the phone before a right-click fires.
+ * That value is handed to the gateway and served to the browser as /config.js.
  *
  * The access code is three groups of 4 digits, e.g. "1234 5678 9012".
  * Cryptographically random, so it can't be guessed off-Tailnet.
@@ -108,6 +111,12 @@ try {
   // No .env file — that's fine; password caching starts empty.
 }
 const code = Array.from({ length: 3 }, () => String(randomInt(10000)).padStart(4, '0')).join('');
+
+// Touch long-press (right-click) time, in seconds: .env value or 0.9 default.
+const holdSeconds = parseFloat(process.env.MINT_RIGHT_CLICK_HOLD);
+const rightClickHoldMs = Number.isFinite(holdSeconds) && holdSeconds >= 0
+  ? holdSeconds * 1000
+  : 900;
 
 /* ------------------------------------------------------------------ *
  * 4. Start the VNC scraper for the current X11 session.
@@ -145,6 +154,7 @@ const app = gateway({
   login,              // Tailscale login both sides must share
   code,               // access code the phone must supply
   password: process.env.MINT_PASSWORD || null, // default cached password (.env), if any
+  rightClickHoldMs,     // touch long-press -> right-click time (.env MINT_RIGHT_CLICK_HOLD)
   openDesktop: () => createConnection(path), // open a bridge to the VNC socket
   onStatus(connected) {
     // Log + show a desktop notification on connect/disconnect.
@@ -211,6 +221,9 @@ for (let i = 0; !stopping && i < 100; i++) {
       console.log('Access code  ' + code.match(/.{4}/g).join(' '));
       if (process.env.MINT_PASSWORD) {
         console.log('Password login enabled (MINT_PASSWORD from .env).');
+      }
+      if (process.env.MINT_RIGHT_CLICK_HOLD) {
+        console.log('Right-click hold ' + (rightClickHoldMs / 1000) + 's (MINT_RIGHT_CLICK_HOLD from .env).');
       }
       console.log('Save this code privately. Press Enter to clear the terminal, Ctrl+C to stop sharing.');
       process.stdin.once('data', () => {

@@ -9,9 +9,13 @@ export const MakeAppStore = () => {
         View: useValue("WELCOME"),        // "WELCOME" | "CODE" | "SESSION"
         Message: useValue(""),              // status line under the pair form
         IsConnecting: useValue(false),    // disables the Connect button
-        IsZoomed: useValue(false),
         KeyboardOpen: useValue(false),
     };
+
+    // Touch long-press (right-click) time in ms, from the server's /config.js
+    // (MINT_RIGHT_CLICK_HOLD in .env); 900 ms when unset.
+    const hold = window.MINT_CONFIG?.rightClickHoldMs;
+    const rightClickHoldMs = Number.isFinite(hold) && hold >= 0 ? hold : 900;
 
     const refs = {
         screen: useRef(null),   // #screen — the element the RFB client paints into
@@ -23,7 +27,7 @@ export const MakeAppStore = () => {
         keys: useRef(null),     // #keys bar
     };
 
-    const desktop = createDesktopController({state, refs});
+    const desktop = createDesktopController({state, refs, rightClickHoldMs});
 
     return {
         state,   // reactive useValue values only

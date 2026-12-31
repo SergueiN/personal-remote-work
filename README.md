@@ -1,5 +1,5 @@
 # personal-remote-work
-This is a project like Team Viewer or Help Wire but built for myself. I wanted to have my own perfect setup to control my PC how I want. The project is written in NodeJS
+This is a project like Team Viewer or Help Wire but built for myself. I wanted to have my own perfect setup to control my PC how I want. The project is written in NodeJS for the backend, and my own custom Vanilla JS state management for the frontend. The AI understands my custom state management by reading the documentation in "./useValueDocumentation.md". This project was written with the help of QWEN 4 - 35B local model on my 16GB GPU.
 
 #requirements
 1. Linux PC with x11 desktop (I used Linux Mint)

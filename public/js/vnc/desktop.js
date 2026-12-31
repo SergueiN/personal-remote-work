@@ -1,5 +1,6 @@
 import RFB from '/vnc/core/rfb.js';
 import Keysyms from '/vnc/core/input/keysymdef.js';
+import {createTouchNavigator} from './touchNav.js';
 
 const PAIR_ERRORS = {
     409: 'Another session is active. End it first.',
@@ -20,8 +21,12 @@ const ENTER = 0xff0d;
 // key/text sending and the soft-keyboard viewport sizing. All UI state changes
 // go through the store's useValue objects, so the view regions re-render
 // surgically — this module never touches the DOM except through refs.
-export const createDesktopController = ({state, refs}) => {
+export const createDesktopController = ({state, refs, rightClickHoldMs}) => {
     let remote = null;
+    // Touch gestures on #screen (trackpad slide / tap / hold / pinch-zoom).
+    // Attached per session in connect(), detached in end().
+    const touchNav = createTouchNavigator({getRemote: () => remote,
+                                           holdMs: rightClickHoldMs});
 
     /* ---- soft-keyboard viewport sizing (session must stay on screen) ---- */
 
@@ -49,18 +54,22 @@ export const createDesktopController = ({state, refs}) => {
         if (state.View.get() === "SESSION") state.View.set("WELCOME");
         state.Message.set(message);
         state.IsConnecting.set(false);
-        state.IsZoomed.set(false);
         state.KeyboardOpen.set(false);
+        touchNav.detach();
     };
 
     const connect = () => {
         // View was just set to "SESSION" — the synchronous rebuild has already
         // drawn the live #screen element into the DOM.
         const rfb = remote = new RFB(refs.screen.current, 'wss://' + location.host + '/screen');
-        rfb.scaleViewport = true;
+        // Zoom is owned by the touch navigator (display scale + viewport
+        // window), not by noVNC's scaleViewport — which would reset the scale
+        // to 1 on every resize and cannot express the cursor-anchored zoom.
+        rfb.scaleViewport = false;
         rfb.clipViewport = true;
         rfb.showDotCursor = true;
         rfb.background = '#040a0b';
+        touchNav.attach(refs.screen.current);
         const timer = setTimeout(() => {
             if (remote === rfb) end('Desktop timed out. Check TigerVNC on the PC.');
         }, 15000);
@@ -114,15 +123,6 @@ export const createDesktopController = ({state, refs}) => {
     };
 
     /* ---- nav controls ---- */
-
-    const toggleZoom = () => {
-        const zoomed = !state.IsZoomed.get();
-        state.IsZoomed.set(zoomed);
-        if (remote) {
-            remote.scaleViewport = !zoomed;
-            remote.dragViewport = zoomed;
-        }
-    };
 
     const toggleKeyboard = () => {
         const open = !state.KeyboardOpen.get();
@@ -199,7 +199,6 @@ export const createDesktopController = ({state, refs}) => {
         attachPasswordSubmit,
         attachCodeSubmit,
         end,
-        toggleZoom,
         toggleKeyboard,
         sendKey,
         sendText,

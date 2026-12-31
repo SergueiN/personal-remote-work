@@ -67,6 +67,8 @@ for (const dir of ['core', 'vendor']) {
  * @param {string}  opts.host        MagicDNS hostname of this PC (xxx.ts.net).
  * @param {string}  opts.login       Expected Tailscale login name (identity check).
  * @param {string}  opts.code        Access code the user must type on the phone.
+ * @param {number}  [opts.rightClickHoldMs]  Touch long-press time for a
+ *        right-click (from .env MINT_RIGHT_CLICK_HOLD); served as /config.js.
  * @param {string}  [opts.password]  Optional default password, cached in memory
  *                                    at startup (from .env). Only one password
  *                                    is ever cached; 5 wrong attempts delete it.
@@ -75,7 +77,13 @@ for (const dir of ['core', 'vendor']) {
  * @param {Function} [opts.onStatus] Invoked with true/false on connect/disconnect.
  * @returns {http.Server} the underlying HTTP server (with extra stopSharing method).
  */
-export function gateway({ host, login, code, password = null, openDesktop, onStatus = () => {} }) {
+export function gateway({ host, login, code, password = null, rightClickHoldMs = 900, openDesktop, onStatus = () => {} }) {
+  // Client-side gesture tuning, generated once from the server's .env and
+  // loaded by index.html before the app modules (window.MINT_CONFIG).
+  assets.set('/config.js', {
+    mime: 'text/javascript',
+    data: Buffer.from(`window.MINT_CONFIG = ${JSON.stringify({ rightClickHoldMs })};`),
+  });
   const origin = 'https://' + host; // the only Origin we trust
 
   /**
