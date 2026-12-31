@@ -127,7 +127,11 @@ Implementation notes (this module intentionally uses noVNC 1.7 internals):
   wraps both instance methods so its view state is restored synchronously.
 - Pointer input is sent via `remote._sendMouse()`; the noVNC dot cursor is
   kept in sync through `remote._cursor.move()` (no-op on desktop browsers,
-  where the CSS cursor is used instead).
+  where the CSS cursor is used instead). The dot is positioned relative to
+  **noVNC's canvas rect**, not `#screen`'s: RFB wraps the canvas in a
+  flex-centered div and the Display clamps the viewport to the framebuffer, so
+  on a portrait phone viewing a landscape remote the canvas is letterboxed
+  (vertically centered) inside `#screen`.
 - All static assets are read into memory at startup and served by **exact URL**
   (no filesystem path resolution). New files under `public/js/` are picked up
   automatically by the recursive scan in `gateway.js`; anything outside that

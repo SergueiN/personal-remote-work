@@ -120,12 +120,18 @@ export const createTouchNavigator = ({getRemote, holdMs}) => {
     // Keep noVNC's dot cursor (its fallback canvas on touch devices) pinned to
     // the cursor position we own. On desktop browsers Cursor.move() is a no-op
     // and the real CSS cursor shows instead.
+    //
+    // The dot must be positioned relative to noVNC's CANVAS, not to #screen:
+    // RFB wraps the canvas in its own flex-centered div (canvas margin:auto),
+    // and Display clamps the viewport to the framebuffer, so when the remote
+    // screen's aspect is wider than #screen the canvas is letterboxed (centered
+    // vertically). Using #screen's rect would offset the dot by that letterbox.
     const updateDot = () => {
         const remote = getRemote();
         if (!remote || cursor === null || !el) return;
         const disp = remote._display;
         const vp = disp._viewportLoc;
-        const rect = el.getBoundingClientRect();
+        const rect = remote._canvas.getBoundingClientRect();
         remote._cursor?.move(rect.left + (cursor.x - vp.x) * disp.scale,
                              rect.top + (cursor.y - vp.y) * disp.scale);
     };
