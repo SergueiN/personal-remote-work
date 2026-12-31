@@ -44,6 +44,10 @@ npm start
 
 3. use your phone to visit the displayed url
 
-4. on your phone, use the code displayed by your terminal
+4. on your phone, enter the password or navigate to use the 12 digit code displayed by your terminal
+
+# Other features
+
+1. in the .env file, fill in the MINT_PASSWORD to have a default password
 
 

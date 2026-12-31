@@ -2,6 +2,7 @@ import {withStore} from '../util/useValue.js';
 import {buildUI, _div} from '../util/buildUI.js';
 import {MakeAppStore} from '../stores/appStore.js';
 import {WelcomeScreen} from './welcome.js';
+import {CodeScreen} from './codePage.js';
 import {SessionScreen} from './session.js';
 import {GuideDialog} from './guide.js';
 
@@ -21,6 +22,7 @@ export const PageLayout = withStore("appStore", MakeAppStore, ({store}) => {
             // screen disappear without the sections knowing anything about it.
             View.render((view) => [
                 (view == "WELCOME" && WelcomeScreen(store)),
+                (view == "CODE" && CodeScreen(store)),
                 (view == "SESSION" && SessionScreen(store)),
             ])
         ]),

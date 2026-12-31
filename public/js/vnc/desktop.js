@@ -2,10 +2,15 @@ import RFB from '/vnc/core/rfb.js';
 import Keysyms from '/vnc/core/input/keysymdef.js';
 
 const PAIR_ERRORS = {
-    401: 'Incorrect code. Check the PC terminal.',
     409: 'Another session is active. End it first.',
     429: 'Too many attempts. Wait one minute.',
     403: 'Check the Tailscale account and Serve address.',
+};
+
+// 401 covers both credential kinds; the server body says which one failed.
+const PAIR_401 = {
+    password: 'Incorrect password.',
+    code: 'Incorrect code. Check the PC terminal.',
 };
 
 const BACKSPACE = 0xff08;
@@ -39,7 +44,9 @@ export const createDesktopController = ({state, refs}) => {
         remote = null;
         old?.disconnect();
         refs.guide.current?.close();
-        state.View.set("WELCOME");          // session section is rebuilt away; #screen dies with it
+        // Only leave the session screen for the welcome screen when we were
+        // actually in a session; a failed pairing stays on its own page.
+        if (state.View.get() === "SESSION") state.View.set("WELCOME");
         state.Message.set(message);
         state.IsConnecting.set(false);
         state.IsZoomed.set(false);
@@ -64,26 +71,46 @@ export const createDesktopController = ({state, refs}) => {
         });
     };
 
-    const pair = async (rawCode) => {
-        const code = rawCode.replace(/\s/g, '');
-        if (!/^\d{12}$/.test(code)) {
-            state.Message.set('Enter all 12 digits.');
-            return;
-        }
+    // One place that posts to /pair and handles the outcome, for both
+    // credential kinds. Clears the credential inputs before sending.
+    const submitPair = async (payload) => {
         state.IsConnecting.set(true);
         state.Message.set('Connecting…');
-        if (refs.code.current) {
-            refs.code.current.value = '';
-            refs.code.current.blur();
+        for (const ref of [refs.code, refs.password]) {
+            if (ref.current) {
+                ref.current.value = '';
+                ref.current.blur();
+            }
         }
         try {
-            const response = await fetch('/pair', {method: 'POST', body: code, signal: AbortSignal.timeout(12000)});
-            if (!response.ok) return end(PAIR_ERRORS[response.status] || 'Could not authorize this browser.');
+            const response = await fetch('/pair', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload),
+                signal: AbortSignal.timeout(12000),
+            });
+            if (!response.ok) {
+                if (response.status === 401) {
+                    return end(PAIR_401[await response.text()] || 'Could not authorize this browser.');
+                }
+                return end(PAIR_ERRORS[response.status] || 'Could not authorize this browser.');
+            }
             state.View.set("SESSION");   // synchronous rebuild → refs.screen.current is now live
             connect();
         } catch {
             end('Connection failed. Check Tailscale and the PC terminal.');
         }
+    };
+
+    const pairWithPassword = (rawPassword) => submitPair({password: String(rawPassword ?? '')});
+
+    const pairWithCode = (rawCode, rawPassword) => {
+        const code = rawCode.replace(/\s/g, '');
+        if (!/^\d{12}$/.test(code)) {
+            state.Message.set('Enter all 12 digits.');
+            return;
+        }
+        submitPair({code, password: String(rawPassword ?? '')});
     };
 
     /* ---- nav controls ---- */
@@ -146,17 +173,31 @@ export const createDesktopController = ({state, refs}) => {
         });
     };
 
-    const attachPairSubmit = () => {
+    // Only click/change are wired by el(); form submits need manual attach.
+    // Called from onLoad every time the corresponding form is rebuilt.
+    const attachPasswordSubmit = () => {
+        const form = refs.password.current?.form;
+        if (!form) return;
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            pairWithPassword(refs.password.current.value);
+        });
+    };
+
+    const attachCodeSubmit = () => {
         const form = refs.code.current?.form;
         if (!form) return;
         form.addEventListener('submit', event => {
             event.preventDefault();
-            pair(refs.code.current.value);
+            pairWithCode(refs.code.current.value, refs.password.current?.value ?? '');
         });
     };
 
     return {
-        pair,
+        pairWithPassword,
+        pairWithCode,
+        attachPasswordSubmit,
+        attachCodeSubmit,
         end,
         toggleZoom,
         toggleKeyboard,
@@ -164,6 +205,5 @@ export const createDesktopController = ({state, refs}) => {
         sendText,
         attachTypingHandlers,
         attachKeyBarPointerPrevention,
-        attachPairSubmit,
     };
 };

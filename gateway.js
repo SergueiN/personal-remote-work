@@ -12,9 +12,13 @@
  *   arrive with a Tailscale identity header matching the expected login, and
  *   after the user has typed the correct access code.
  *
- * Auth flow:
- *   POST /pair with the 12-digit code  →  sets a short-lived HttpOnly cookie
- *   WebSocket upgrade with that cookie   →  bridged to the desktop
+ * Auth flow (two ways in, both via POST /pair with a JSON body):
+ *   {password}                      →  checked against the one cached password
+ *   {code, password?}               →  checked against the 12-digit access code;
+ *                                       a non-empty password then becomes the
+ *                                       cached one, a blank one deletes it
+ *   Success sets a short-lived HttpOnly cookie; the WebSocket upgrade presents
+ *   it and is bridged to the desktop.
  */
 
 import { createServer } from 'node:http';
@@ -63,12 +67,15 @@ for (const dir of ['core', 'vendor']) {
  * @param {string}  opts.host        MagicDNS hostname of this PC (xxx.ts.net).
  * @param {string}  opts.login       Expected Tailscale login name (identity check).
  * @param {string}  opts.code        Access code the user must type on the phone.
+ * @param {string}  [opts.password]  Optional default password, cached in memory
+ *                                    at startup (from .env). Only one password
+ *                                    is ever cached; 5 wrong attempts delete it.
  * @param {Function} opts.openDesktop Called per connection; must return a
  *                                    net.Socket connected to the VNC Unix socket.
  * @param {Function} [opts.onStatus] Invoked with true/false on connect/disconnect.
  * @returns {http.Server} the underlying HTTP server (with extra stopSharing method).
  */
-export function gateway({ host, login, code, openDesktop, onStatus = () => {} }) {
+export function gateway({ host, login, code, password = null, openDesktop, onStatus = () => {} }) {
   const origin = 'https://' + host; // the only Origin we trust
 
   /**
@@ -82,9 +89,15 @@ export function gateway({ host, login, code, openDesktop, onStatus = () => {} })
 
   const secret = Buffer.from(code); // the access code as bytes to compare against
 
-  let ticket;    // {value, until} — one-time pairing token issued after a correct code
+  let ticket;    // {value, until} — one-time pairing token issued after correct credentials
   let active;    // the one WebSocket currently bridging to the desktop (single viewer)
   const failures = []; // timestamps of failed code attempts, for rate limiting
+
+  // The one cached password, always paired with the one access code this
+  // server knows. Seeded from .env (server.js) or set from the code page;
+  // deleted after 5 consecutive wrong password attempts or a blank one.
+  let cachedPassword = typeof password === 'string' && password.length > 0 ? password : null;
+  let passwordFailures = 0;
 
   /* ---------------------------- HTTP server ---------------------------- */
 
@@ -124,15 +137,57 @@ export function gateway({ host, login, code, openDesktop, onStatus = () => {} })
     // Only accept pairing from our own origin (extra CSRF-style check).
     if (req.headers.origin !== origin) return reply(403);
 
-    // The body must be exactly the code's length; avoids processing junk.
-    if (Number(req.headers['content-length']) !== secret.length) return reply(400);
-
+    // Read the JSON body, capped so junk can't make us buffer forever.
     let input = '';
+    let tooLarge = false;
     try {
-      for await (const part of req) input += part.toString('utf8');
+      for await (const part of req) {
+        input += part.toString('utf8');
+        if (input.length > 4096) { tooLarge = true; break; }
+      }
     } catch {
       return reply(400); // malformed body
     }
+    if (tooLarge) return reply(400);
+
+    let body;
+    try { body = JSON.parse(input); } catch { return reply(400); }
+    if (!body || typeof body !== 'object') return reply(400);
+
+    // Correct credentials → issue a single-use ticket valid for 30 seconds.
+    // The WebSocket upgrade must present it via cookie before it expires;
+    // then it is consumed. Only one viewer at a time: reject a second session.
+    const grantTicket = () => {
+      if (active) return reply(409);
+      ticket = { value: randomBytes(32).toString('hex'), until: Date.now() + 30000 };
+      res.setHeader('Set-Cookie', '__Host-bridge=' + ticket.value +
+        '; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Strict');
+      reply(204); // pairing done — the phone's JS now opens the WebSocket
+    };
+
+    /* ---- password login: {password: "..."} ---- */
+
+    if ('password' in body && !('code' in body)) {
+      // No password is cached yet — nothing to compare against.
+      if (cachedPassword === null) return reply(401, 'password');
+
+      // Constant-time comparison so response timing doesn't leak the password.
+      const received = Buffer.from(String(body.password ?? ''));
+      const expected = Buffer.from(cachedPassword);
+      if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+        // Five wrong passwords delete the cached password; the counter only
+        // exists while a password is cached, and resets on success.
+        passwordFailures++;
+        if (passwordFailures >= 5) { cachedPassword = null; passwordFailures = 0; }
+        return reply(401, 'password');
+      }
+      passwordFailures = 0;
+      return grantTicket();
+    }
+
+    /* ---- code login: {code: "123456789012", password?: "..."} ---- */
+
+    if (typeof body.code !== 'string') return reply(400);
 
     // Rate limiting: keep at most 5 failures per rolling minute, per server.
     const now = Date.now();
@@ -140,21 +195,19 @@ export function gateway({ host, login, code, openDesktop, onStatus = () => {} })
     if (failures.length >= 5) return reply(429);
 
     // Constant-time comparison so response timing doesn't leak the code.
-    const received = Buffer.from(input);
+    const received = Buffer.from(body.code);
     if (received.length !== secret.length || !timingSafeEqual(received, secret)) {
       failures.push(now);
-      return reply(401);
+      return reply(401, 'code');
     }
 
-    // Correct code — but only one viewer at a time; reject a second session.
-    if (active) return reply(409);
-
-    // Issue a single-use ticket valid for 30 seconds. The WebSocket upgrade
-    // must present it via cookie before it expires; then it is consumed.
-    ticket = { value: randomBytes(32).toString('hex'), until: now + 30000 };
-    res.setHeader('Set-Cookie', '__Host-bridge=' + ticket.value +
-      '; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Strict');
-    reply(204); // pairing done — the phone's JS now opens the WebSocket
+    // Correct code: link the cached password to this code. A non-empty new
+    // password replaces (or creates) the cached one; a blank one deletes it.
+    cachedPassword = typeof body.password === 'string' && body.password.length > 0
+      ? body.password
+      : null;
+    passwordFailures = 0;
+    return grantTicket();
   });
 
   /* ------------------------- WebSocket upgrade ------------------------- */

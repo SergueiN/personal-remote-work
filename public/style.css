@@ -14,8 +14,10 @@ input:focus,button:focus-visible{outline:2px solid var(--mint);outline-offset:2p
 button{cursor:pointer;background:#203435;color:#f3faf9;touch-action:manipulation;font-weight:600}
 button:disabled{opacity:.6}
 #connect,dialog button,button[aria-pressed=true]{background:var(--mint);color:#0d2521}
-#connect,#code,dialog button{width:100%;min-height:52px}
+#connect,#code,#password,dialog button{width:100%;min-height:52px}
 #code{font:21px monospace;text-align:center;letter-spacing:3px;margin:8px 0 16px}
+#password{margin:8px 0 16px}
+#toCodePage{width:100%;margin-top:8px;background:transparent;border-color:#47615f;color:var(--mint);font-weight:500}
 label,small,#message{font-size:14px}
 #message{margin:12px 0;min-height:24px;text-align:center;color:#ffd4be}
 small{display:block;text-align:center;color:#9eb7b4}

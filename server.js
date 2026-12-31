@@ -24,6 +24,7 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { randomInt } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -93,11 +94,19 @@ if (
 }
 
 /* ------------------------------------------------------------------ *
- * 3. Generate the access code the phone will type in.
+ * 3. Optional .env default password + generate the access code.
  *
- * Three groups of 4 digits, e.g. "1234 5678 9012". Cryptographically
- * random, so it can't be guessed by an off-Tailnet attacker.
+ * A .env file next to this script may define MINT_PASSWORD; it is loaded
+ * into memory at startup as the one cached password (never written back).
+ *
+ * The access code is three groups of 4 digits, e.g. "1234 5678 9012".
+ * Cryptographically random, so it can't be guessed off-Tailnet.
  * ------------------------------------------------------------------ */
+try {
+  process.loadEnvFile(fileURLToPath(new URL('./.env', import.meta.url)));
+} catch {
+  // No .env file — that's fine; password caching starts empty.
+}
 const code = Array.from({ length: 3 }, () => String(randomInt(10000)).padStart(4, '0')).join('');
 
 /* ------------------------------------------------------------------ *
@@ -135,6 +144,7 @@ const app = gateway({
   host,               // MagicDNS hostname used for CSP/origin checks
   login,              // Tailscale login both sides must share
   code,               // access code the phone must supply
+  password: process.env.MINT_PASSWORD || null, // default cached password (.env), if any
   openDesktop: () => createConnection(path), // open a bridge to the VNC socket
   onStatus(connected) {
     // Log + show a desktop notification on connect/disconnect.
@@ -199,6 +209,9 @@ for (let i = 0; !stopping && i < 100; i++) {
       console.log('\nMint Remote  •  Sharing this X11 session as ' + login);
       console.log('On your phone open  https://' + host + '/');
       console.log('Access code  ' + code.match(/.{4}/g).join(' '));
+      if (process.env.MINT_PASSWORD) {
+        console.log('Password login enabled (MINT_PASSWORD from .env).');
+      }
       console.log('Save this code privately. Press Enter to clear the terminal, Ctrl+C to stop sharing.');
       process.stdin.once('data', () => {
         // One Enter press wipes the terminal (incl. the access code) so it
