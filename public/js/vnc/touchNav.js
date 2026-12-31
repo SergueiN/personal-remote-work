@@ -34,7 +34,10 @@ const MOVE_SEND_DELAY = 16;  // ms between pointer-move messages to the PC
 const RIGHT_BUTTON = 4;      // RFB pointer-event mask bit for the right button
 const LEFT_BUTTON = 1;       // ... and for the left one
 
-export const createTouchNavigator = ({getRemote, holdMs}) => {
+export const createTouchNavigator = ({getRemote, holdMs, cursorSize}) => {
+    // Drawn cursor size in remote-desktop pixels (.env MINT_CURSOR_SIZE).
+    // Guarded here too so a missing/invalid value degrades to the default.
+    const cursorPx = Number.isFinite(cursorSize) && cursorSize > 0 ? cursorSize : 32;
     let el = null;              // the #screen element we are attached to
     let cursor = null;          // {x, y} in remote-screen pixels — ours to own
     let zoom = 1;               // 1 = whole remote screen visible
@@ -79,12 +82,37 @@ export const createTouchNavigator = ({getRemote, holdMs}) => {
         const vy = Math.round(clamp(cursor.y - vh / 2, 0, Math.max(0, H - vh)));
         disp.viewportChangePos(vx - disp._viewportLoc.x,
                                vy - disp._viewportLoc.y);
+        syncCursorSize();
         updateDot();
     };
 
     // Coalesce bursts (touchmove, pinch, resize hooks) to one apply per frame.
     const scheduleApply = () => {
         if (applyFrame === null) applyFrame = requestAnimationFrame(applyView);
+    };
+
+    /* ---- drawn cursor sizing ---- */
+
+    // Keep noVNC's drawn cursor at a size the user chose in remote-pixel terms:
+    // the cursor canvas is CSS-scaled to cursorPx * display scale, so it looks
+    // like an N-px cursor on the remote monitor and zooms proportionally with
+    // the view. noVNC's 3x3 dot (shown when the server cursor is fully
+    // transparent) and the empty canvas keep their natural size.
+    const syncCursorSize = () => {
+        const remote = getRemote();
+        const cursorCanvas = remote?._cursor?._canvas;
+        if (!cursorCanvas) return;
+        const keepNatural = cursorCanvas.width === 0 ||
+                            (cursorCanvas.width === 3 && cursorCanvas.height === 3);
+        const s = remote?._display?.scale;
+        if (keepNatural || !Number.isFinite(s) || s <= 0) {
+            cursorCanvas.style.width = '';
+            cursorCanvas.style.height = '';
+            return;
+        }
+        const px = Math.max(1, Math.round(cursorPx * s));
+        cursorCanvas.style.width = px + 'px';
+        cursorCanvas.style.height = px + 'px';
     };
 
     /* ---- sending pointer input to the PC ---- */
@@ -287,6 +315,17 @@ export const createTouchNavigator = ({getRemote, holdMs}) => {
             remote[name] = (...args) => {
                 original.apply(remote, args);
                 applyView();
+            };
+        }
+        // noVNC rewrites the cursor canvas bitmap on every server cursor-shape
+        // message (Cursor.change); re-apply our CSS size afterwards so the
+        // drawn cursor keeps the zoom-proportional size we want.
+        const cur = remote._cursor;
+        if (cur) {
+            const originalChange = cur.change;
+            cur.change = (...args) => {
+                originalChange.apply(cur, args);
+                syncCursorSize();
             };
         }
     };

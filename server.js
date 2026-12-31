@@ -100,7 +100,10 @@ if (
  * into memory at startup as the one cached password (never written back).
  * It may also define MINT_RIGHT_CLICK_HOLD (seconds, default 0.9): how long
  * a finger must stay in one spot on the phone before a right-click fires.
- * That value is handed to the gateway and served to the browser as /config.js.
+ * And MINT_CURSOR_SIZE (remote-desktop pixels, default 32): the drawn cursor
+ * is scaled to look like an N-px cursor on the remote monitor, zooming
+ * proportionally with the view. Those values are handed to the gateway and
+ * served to the browser as /config.js.
  *
  * The access code is three groups of 4 digits, e.g. "1234 5678 9012".
  * Cryptographically random, so it can't be guessed off-Tailnet.
@@ -117,6 +120,14 @@ const holdSeconds = parseFloat(process.env.MINT_RIGHT_CLICK_HOLD);
 const rightClickHoldMs = Number.isFinite(holdSeconds) && holdSeconds >= 0
   ? holdSeconds * 1000
   : 900;
+
+// Drawn cursor size in remote-desktop pixels: .env value or 32 default. The
+// cursor canvas is scaled to cursorSize * view scale, so it looks like an
+// N-px cursor on the remote monitor and zooms proportionally with the view.
+const cursorSizeEnv = parseInt(process.env.MINT_CURSOR_SIZE, 10);
+const cursorSize = Number.isFinite(cursorSizeEnv) && cursorSizeEnv > 0
+  ? cursorSizeEnv
+  : 32;
 
 /* ------------------------------------------------------------------ *
  * 4. Start the VNC scraper for the current X11 session.
@@ -155,6 +166,7 @@ const app = gateway({
   code,               // access code the phone must supply
   password: process.env.MINT_PASSWORD || null, // default cached password (.env), if any
   rightClickHoldMs,     // touch long-press -> right-click time (.env MINT_RIGHT_CLICK_HOLD)
+  cursorSize,           // drawn cursor size in remote px (.env MINT_CURSOR_SIZE)
   openDesktop: () => createConnection(path), // open a bridge to the VNC socket
   onStatus(connected) {
     // Log + show a desktop notification on connect/disconnect.
@@ -224,6 +236,9 @@ for (let i = 0; !stopping && i < 100; i++) {
       }
       if (process.env.MINT_RIGHT_CLICK_HOLD) {
         console.log('Right-click hold ' + (rightClickHoldMs / 1000) + 's (MINT_RIGHT_CLICK_HOLD from .env).');
+      }
+      if (process.env.MINT_CURSOR_SIZE) {
+        console.log('Drawn cursor size ' + cursorSize + ' remote px (MINT_CURSOR_SIZE from .env).');
       }
       console.log('Save this code privately. Press Enter to clear the terminal, Ctrl+C to stop sharing.');
       process.stdin.once('data', () => {

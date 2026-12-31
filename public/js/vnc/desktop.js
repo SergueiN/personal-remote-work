@@ -21,12 +21,13 @@ const ENTER = 0xff0d;
 // key/text sending and the soft-keyboard viewport sizing. All UI state changes
 // go through the store's useValue objects, so the view regions re-render
 // surgically — this module never touches the DOM except through refs.
-export const createDesktopController = ({state, refs, rightClickHoldMs}) => {
+export const createDesktopController = ({state, refs, rightClickHoldMs, cursorSize}) => {
     let remote = null;
     // Touch gestures on #screen (trackpad slide / tap / hold / pinch-zoom).
     // Attached per session in connect(), detached in end().
     const touchNav = createTouchNavigator({getRemote: () => remote,
-                                           holdMs: rightClickHoldMs});
+                                           holdMs: rightClickHoldMs,
+                                           cursorSize});
 
     /* ---- soft-keyboard viewport sizing (session must stay on screen) ---- */
 

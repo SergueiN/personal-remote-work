@@ -31,7 +31,7 @@ phone browser ──HTTPS──▶ Tailscale Serve ──▶ gateway (127.0.0.1:
 | File | Role |
 |---|---|
 | `server.js` | Entry point. Sanity checks (non-root, X11 session, TTY, Tailscale), generates the 12-digit access code, loads `.env`, spawns X0tigervnc, wires the gateway, shutdown/cleanup, prints connection instructions. |
-| `gateway.js` | HTTP + WebSocket server. Static-asset lookup table, `POST /pair` auth, WebSocket upgrade gating, byte bridge. Exports `gateway({host, login, code, password, rightClickHoldMs, openDesktop, onStatus})`; generates the `/config.js` client config from `rightClickHoldMs`. |
+| `gateway.js` | HTTP + WebSocket server. Static-asset lookup table, `POST /pair` auth, WebSocket upgrade gating, byte bridge. Exports `gateway({host, login, code, password, rightClickHoldMs, cursorSize, openDesktop, onStatus})`; generates the `/config.js` client config from `rightClickHoldMs` + `cursorSize`. |
 | `gateway.test.js` | `node --test` suite covering the pair protocol, rate limits, password cache rules, ticket/upgrade gating, duplex transport. |
 | `public/index.html` | Single page; mounts the app into `<div id="app">` via `/app.js` (ES module). |
 | `public/app.js` | Bootstrap: imports `PageLayout` and mounts it. |
@@ -43,10 +43,10 @@ phone browser ──HTTPS──▶ Tailscale Serve ──▶ gateway (127.0.0.1:
 | `public/js/components/guide.js` | `<dialog>` help overlay. |
 | `public/js/components/keyBar.js`, `navBar.js` | Session soft-keyboard / nav buttons. |
 | `public/js/stores/appStore.js` | The single long-lived app store (`MakeAppStore`): reactive state under `state`, DOM handles under `refs`, controller actions spread in, plus `showGuide` / `showCodePage`. |
-| `public/js/vnc/desktop.js` | `createDesktopController({state, refs, rightClickHoldMs})` — owns the RFB connection, pairing fetches, key/text sending, viewport sizing. The only module that talks to the server auth endpoint. |
+| `public/js/vnc/desktop.js` | `createDesktopController({state, refs, rightClickHoldMs, cursorSize})` — owns the RFB connection, pairing fetches, key/text sending, viewport sizing. The only module that talks to the server auth endpoint. |
 | `public/js/vnc/touchNav.js` | `createTouchNavigator({getRemote, holdMs})` — the session-screen touch gesture layer: whole screen as a trackpad, tap/hold clicks, pinch zoom with cursor-anchored viewport (see §4). |
 | `public/js/util/` | `useValue.js`, `buildUI.js` (the UI framework — see `useValueDocumentation.md`), `api.js`, `scriptLoader.js`. |
-| `.env` | Optional, gitignored. `MINT_PASSWORD=<pw>` seeds the in-memory password cache at startup; `MINT_RIGHT_CLICK_HOLD=<seconds>` (default 0.9) sets the touch long-press time for a right-click. |
+| `.env` | Optional, gitignored. `MINT_PASSWORD=<pw>` seeds the in-memory password cache at startup; `MINT_RIGHT_CLICK_HOLD=<seconds>` (default 0.9) sets the touch long-press time for a right-click; `MINT_CURSOR_SIZE=<remote px>` (default 32) sets the drawn cursor size in remote-desktop pixels. |
 
 ## 3. Auth: the two login modes
 
@@ -85,7 +85,7 @@ Everything follows the patterns in `useValueDocumentation.md` (§5.8 / P14):
 - **One store** (`appStore.js`) created once at bootstrap, passed as a prop.
   - `state`: `View` (`"WELCOME" | "CODE" | "SESSION"`), `Message`,
     `IsConnecting`, `KeyboardOpen`.
-  - `rightClickHoldMs` is read from `window.MINT_CONFIG` (served by the
+  - `rightClickHoldMs` and `cursorSize` are read from `window.MINT_CONFIG` (served by the
     gateway as the generated `/config.js`, sourced from the `.env` value,
     default 900 ms) and passed into the desktop controller.
   - `refs`: `screen`, `code`, `password`, `typing`, `guide`, `session`, `keys`
@@ -132,6 +132,13 @@ Implementation notes (this module intentionally uses noVNC 1.7 internals):
   flex-centered div and the Display clamps the viewport to the framebuffer, so
   on a portrait phone viewing a landscape remote the canvas is letterboxed
   (vertically centered) inside `#screen`.
+- The **drawn cursor size** (`.env MINT_CURSOR_SIZE`, remote-desktop pixels,
+  default 32) is applied by CSS-scaling noVNC's cursor canvas to
+  `cursorSize × display.scale` px, so it looks like an N-px cursor on the
+  remote monitor and zooms proportionally with the view. The navigator wraps
+  `Cursor.change` per connection (server cursor-shape messages rewrite the
+  canvas bitmap) and re-syncs in `applyView`; noVNC's 3×3 dot and the empty
+  canvas keep their natural size.
 - All static assets are read into memory at startup and served by **exact URL**
   (no filesystem path resolution). New files under `public/js/` are picked up
   automatically by the recursive scan in `gateway.js`; anything outside that
@@ -155,8 +162,9 @@ Implementation notes (this module intentionally uses noVNC 1.7 internals):
 9. Touch input on the session screen is owned exclusively by `touchNav.js`
    (capture-phase interception); noVNC's own touch handling stays dormant and
    `rfb.scaleViewport` must stay false — the navigator drives scale + viewport.
-10. Client gesture tuning (`rightClickHoldMs`) flows `.env` → `server.js` →
-    `gateway()` → generated `/config.js` (`window.MINT_CONFIG`) → store.
+10. Client gesture tuning (`rightClickHoldMs`, `cursorSize`) flows `.env` →
+    `server.js` → `gateway()` → generated `/config.js` (`window.MINT_CONFIG`)
+    → store → desktop controller → touch navigator.
 
 ## 6. Commands
 
