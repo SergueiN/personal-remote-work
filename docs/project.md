@@ -105,12 +105,13 @@ relatively (cursor tracks the finger 1:1 on the phone screen); tap = left
 click; hold in one spot (`holdMs`, default 900 ms) = right click; two-finger
 pinch = zoom, clamped to `[1, 8]` (1 = whole remote screen visible).
 
-**Zoom anchoring** is a function of where the cursor sits on the remote screen:
-the viewport window is positioned at `fx * (W - visibleW)` / `fy * (H -
-visibleH)` with `fx, fy` the cursor's normalized remote-screen coordinates —
-cursor centered → zoom centered on it; cursor at an edge/corner → the visible
-window aligns to that edge/corner. As the cursor moves, the viewport follows
-via the same rule (panning is implicit; there is no separate pan gesture).
+**Zoom anchoring** keeps the viewport window centered on the cursor, clamped so
+the window never extends beyond the remote screen: viewport origin =
+`clamp(cursor - visibleSize/2, 0, remoteSize - visibleSize)`. While the cursor
+is away from the edges the view follows it centered; when the cursor reaches an
+edge/corner the clamp pins the window's edge/corner there and the view stops
+following the cursor. As the cursor moves, the viewport follows via the same
+rule (panning is implicit; there is no separate pan gesture).
 
 Implementation notes (this module intentionally uses noVNC 1.7 internals):
 

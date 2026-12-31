@@ -7,15 +7,14 @@
 //   two-finger pinch   -> zoom, clamped to [1, MAX_ZOOM] (1 = whole remote
 //                          screen visible, like the old fit mode)
 //
-// Zoom anchoring follows where the cursor sits on the remote screen: with the
-// cursor in the middle, the zoom is centered on it; as the cursor moves toward
-// an edge/corner the visible window aligns toward that edge/corner; cursor at
-// the bottom-left corner of the remote screen pins the bottom-left of the
-// visible window to the bottom-left of the remote screen. Concretely the
-// cursor always sits at the same normalized position on the phone screen as on
-// the remote screen:  viewport.x = fx * (remoteWidth - visibleWidth).
-// As the cursor moves (while zoomed), the viewport follows it via the same
-// rule, so panning happens implicitly — there is no separate pan gesture.
+// Zoom anchoring keeps the visible window CENTERED on the cursor, clamped so
+// the window never extends beyond the remote screen: viewport origin is
+// clamp(cursor - visibleSize/2, 0, remoteSize - visibleSize). While the cursor
+// is away from the edges the view follows it centered; once the cursor reaches
+// an edge/corner the clamp pins the window's edge/corner there, so the view
+// stops following the cursor until it moves back inward. As the cursor moves
+// (while zoomed), the viewport follows via this same rule, so panning happens
+// implicitly — there is no separate pan gesture.
 //
 // Touch events are intercepted in the CAPTURE phase on #screen, before they
 // can reach noVNC's canvas-level handlers, so noVNC never sees any touch
@@ -56,7 +55,7 @@ export const createTouchNavigator = ({getRemote, holdMs}) => {
     // Makes noVNC's display state match the current zoom and cursor:
     //   scale s        = fit scale * zoom   (1 remote px = s client px)
     //   viewport size  = the visible remote region (Cw/s x Ch/s)
-    //   viewport pos   = the anchor rule: fx * (W - vw), fy * (H - vh)
+    //   viewport pos   = cursor-centered, clamped to the screen bounds
     const applyView = () => {
         applyFrame = null;
         const remote = getRemote();
@@ -76,10 +75,8 @@ export const createTouchNavigator = ({getRemote, holdMs}) => {
                                 Math.max(1, Math.floor(Ch / s)));
 
         const vw = disp._viewportLoc.w, vh = disp._viewportLoc.h;
-        const fx = W > 1 ? cursor.x / (W - 1) : 0;
-        const fy = H > 1 ? cursor.y / (H - 1) : 0;
-        const vx = Math.round(fx * (W - vw));
-        const vy = Math.round(fy * (H - vh));
+        const vx = Math.round(clamp(cursor.x - vw / 2, 0, Math.max(0, W - vw)));
+        const vy = Math.round(clamp(cursor.y - vh / 2, 0, Math.max(0, H - vh)));
         disp.viewportChangePos(vx - disp._viewportLoc.x,
                                vy - disp._viewportLoc.y);
         updateDot();
