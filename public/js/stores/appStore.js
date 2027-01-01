@@ -1,6 +1,8 @@
 import {useValue} from '../util/useValue.js';
 import {useRef} from '../util/buildUI.js';
 import {createDesktopController} from '../vnc/desktop.js';
+import {loadJSON, saveJSON} from '../util/storage.js';
+import KeyTable from '/vnc/core/input/keysym.js';
 
 // Single, long-lived store for the whole app (created once at bootstrap).
 // Reactive state lives in useValue objects; DOM handles in useRef holders.
@@ -9,9 +11,24 @@ export const MakeAppStore = () => {
         View: useValue("WELCOME"),        // "WELCOME" | "CODE" | "SESSION"
         Message: useValue(""),              // status line under the pair form
         IsConnecting: useValue(false),    // disables the Connect button
-        // Widget toggles shown in the settings popup. The widgets themselves
-        // are not implemented yet — these flags are inert by design for now.
-        Widgets: useValue({keyboard: false, mouseButtons: false, fps: false}),
+        // Widget toggles shown in the settings popup. `keyboard` is persisted
+        // (mint.keyboardWidgetOn) so the floating button survives reloads;
+        // mouseButtons/fps stay in-memory only until those widgets exist.
+        Widgets: useValue({keyboard: loadJSON('keyboardWidgetOn', false), mouseButtons: false, fps: false}),
+        // On-screen keyboard:
+        KeyboardOpen: useValue(false),   // keyboard overlay visible
+        // Derived: the floating keyboard button is visible only while its widget
+        // toggle is on AND the keyboard itself is closed. Synced by toggleWidget
+        // / openKeyboard / closeKeyboard (one region subscribes to one value).
+        KeyboardButtonVisible: useValue(loadJSON('keyboardWidgetOn', false)),
+        FnOn: useValue(false),           // Fn latch: ` -> Esc, number row -> F1..F12
+        NumpadOpen: useValue(false),     // Layout B (nav cluster + numpad) visible
+        NumLock: useValue(true),          // num-lock indicator state, on by default
+        // Modifier keys held on the remote desktop (Shift/Ctrl/Alt/Win are
+        // toggles: first tap sends key-down, second tap sends key-up).
+        // Map<X11 keysym (number), DOM code (string)>. Replaced with a new
+        // Map on every change so the view regions re-render.
+        HeldModifiers: useValue(new Map()),
     };
 
     // Touch long-press (right-click) time in ms, from the server's /config.js
@@ -33,15 +50,94 @@ export const MakeAppStore = () => {
         session: useRef(null),          // #session section (viewport sizing)
         settingsButton: useRef(null),  // floating gear button (SESSION)
         settingsDialog: useRef(null),  // <dialog id="settings"> (SESSION)
+        keyboardButton: useRef(null),  // floating keyboard button (SESSION)
     };
 
     const desktop = createDesktopController({state, refs, rightClickHoldMs, cursorSize});
+
+    // Keeps KeyboardButtonVisible = Widgets.keyboard && !KeyboardOpen.
+    const syncKeyboardButton = () =>
+        state.KeyboardButtonVisible.set(state.Widgets.get().keyboard && !state.KeyboardOpen.get());
+
+    // Send the key-up for one held modifier and drop it from the held set.
+    const releaseModifier = (keysym) => {
+        const held = state.HeldModifiers.get();
+        if (!held.has(keysym)) return;
+        const code = held.get(keysym);
+        const next = new Map(held);
+        next.delete(keysym);
+        desktop.sendKey(keysym, code, false);
+        state.HeldModifiers.set(next);
+    };
+
+    // Send key-ups for every held modifier and clear the set.
+    const releaseHeldModifiers = () => {
+        const held = state.HeldModifiers.get();
+        if (held.size === 0) return;
+        for (const [keysym, code] of held) desktop.sendKey(keysym, code, false);
+        state.HeldModifiers.set(new Map());
+    };
 
     return {
         state,   // reactive useValue values only
         refs,    // DOM handles, kept as one nested object (never spread)
         ...desktop,
-        toggleWidget: (key) => state.Widgets.set({...state.Widgets.get(), [key]: !state.Widgets.get()[key]}),
+        toggleWidget: (key) => {
+            const next = {...state.Widgets.get(), [key]: !state.Widgets.get()[key]};
+            state.Widgets.set(next);
+            // Only the keyboard toggle is persisted; mouseButtons/fps stay in-memory.
+            if (key === 'keyboard') {
+                saveJSON('keyboardWidgetOn', next.keyboard);
+                syncKeyboardButton();
+            }
+        },
+        // --- On-screen keyboard ---
+        openKeyboard: () => {
+            state.KeyboardOpen.set(true);
+            syncKeyboardButton();
+        },
+        closeKeyboard: () => {
+            state.KeyboardOpen.set(false);
+            state.FnOn.set(false);
+            state.NumpadOpen.set(false);
+            releaseHeldModifiers();
+            syncKeyboardButton();
+        },
+        releaseHeldModifiers,
+        // Tap a normal key: send a key-down + key-up pair to the remote.
+        pressKey: (keysym, code) => desktop.sendKey(keysym, code),
+        // Toggle a modifier (Shift/Ctrl/Alt/Win): first tap sends key-down,
+        // second tap sends key-up. Never auto-released (sticky by design).
+        toggleModifier: (keysym, code) => {
+            const held = new Map(state.HeldModifiers.get());
+            if (held.has(keysym)) {
+                desktop.sendKey(keysym, code, false);
+                held.delete(keysym);
+            } else {
+                desktop.sendKey(keysym, code, true);
+                held.set(keysym, code);
+            }
+            state.HeldModifiers.set(held);
+        },
+        // Fn is never sent to the remote; it only relabels Layout A. When Fn
+        // turns on, the Win key stops being a toggle (it becomes the layout
+        // switch), so a held Win modifier is released.
+        toggleFn: () => {
+            const next = !state.FnOn.get();
+            state.FnOn.set(next);
+            if (next) releaseModifier(KeyTable.XK_Super_L);
+        },
+        openNumpadLayout: () => state.NumpadOpen.set(true),
+        backToDefaultLayout: () => {
+            state.NumpadOpen.set(false);
+            state.FnOn.set(false);
+        },
+        // NumLock: send the keysym tap (the remote toggles its own state) and
+        // flip the local indicator.
+        toggleNumLock: () => {
+            desktop.sendKey(KeyTable.XK_Num_Lock, 'NumLock');
+            state.NumLock.set(!state.NumLock.get());
+        },
         showCodePage: () => state.View.set("CODE"),
     };
 };

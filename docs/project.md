@@ -40,7 +40,8 @@ phone browser ──HTTPS──▶ Tailscale Serve ──▶ gateway (127.0.0.1:
 | `public/js/components/welcome.js` | Default screen: password form + always-visible "Use the 12-digit access code instead" button. Exports `BRAND_SVG` (reused by codePage). |
 | `public/js/components/codePage.js` | Code screen: 12-digit code input + optional new-password box. |
 | `public/js/components/session.js` | Live session screen (viewport + floating settings gear / widget-picker dialog). |
-| `public/js/components/settings.js` | Session-only floating gear button (tap = open popup, drag = reposition, position persisted) + widget-picker `<dialog>` with inert widget toggles and the red "End Connection" button. |
+| `public/js/components/settings.js` | Session-only floating gear button (tap = open popup, drag = reposition, position persisted) + widget-picker `<dialog>` with widget toggles and the red "End Connection" button. |
+| `public/js/components/keyboard.js` | Session on-screen keyboard: floating keyboard button (tap = open, drag = reposition, position persisted, visible while the `keyboard` widget toggle is on) + bottom keyboard overlay with two layouts (see §4). Keys send X11 keysyms to the remote via the desktop controller; Shift/Ctrl/Alt/Win are sticky toggles, Fn sends nothing. |
 | `public/js/stores/appStore.js` | The single long-lived app store (`MakeAppStore`): reactive state under `state`, DOM handles under `refs`, controller actions spread in, plus `toggleWidget` / `showCodePage`. |
 | `public/js/vnc/desktop.js` | `createDesktopController({state, refs, rightClickHoldMs, cursorSize})` — owns the RFB connection, pairing fetches, key/text sending, viewport sizing. The only module that talks to the server auth endpoint. |
 | `public/js/vnc/touchNav.js` | `createTouchNavigator({getRemote, holdMs})` — the session-screen touch gesture layer: whole screen as a trackpad, tap/hold clicks, pinch zoom with cursor-anchored viewport (see §4). |
@@ -83,9 +84,16 @@ Everything follows the patterns in `useValueDocumentation.md` (§5.8 / P14):
 
 - **One store** (`appStore.js`) created once at bootstrap, passed as a prop.
   - `state`: `View` (`"WELCOME" | "CODE" | "SESSION"`), `Message`,
-    `IsConnecting`, `Widgets` (`{keyboard, mouseButtons, fps}` — toggles
-    shown in the session settings popup; the widgets themselves are **not
-    implemented yet**, the flags are inert by design).
+    `IsConnecting`, `Widgets` (`{keyboard, mouseButtons, fps}` — toggles shown
+    in the session settings popup; only `keyboard` is persisted and implemented
+    (keyboard keys send real key events, see below; mouseButtons/fps stay inert
+    by design), plus the on-screen keyboard state: `KeyboardOpen`,
+    `KeyboardButtonVisible` (derived:
+    `Widgets.keyboard && !KeyboardOpen`, synced by the store actions), `FnOn`,
+    `NumpadOpen`, `NumLock`, `HeldModifiers` (`Map<X11 keysym, DOM code>` of
+    the modifier keys currently held on the remote; toggled by the
+    Shift/Ctrl/Alt/Win keys, cleared when the keyboard closes or the session
+    ends).
   - `rightClickHoldMs` and `cursorSize` are read from `window.MINT_CONFIG` (served by the
     gateway as the generated `/config.js`, sourced from the `.env` value,
     default 900 ms) and passed into the desktop controller.
@@ -101,6 +109,41 @@ Everything follows the patterns in `useValueDocumentation.md` (§5.8 / P14):
   helpers. The floating gear button's tap-vs-drag gesture (`settings.js`)
   likewise attaches raw pointer events from `onLoad`; its position persists
   in localStorage (`mint.settingsButtonPos` via `util/storage.js`).
+
+### On-screen keyboard (`keyboard.js`)
+
+The `keyboard` widget toggle (persisted, `mint.keyboardWidgetOn`) shows a
+floating keyboard button (same drag/tap gesture + persisted position as the
+gear, default top-left). Tapping it opens a fixed bottom overlay on top of
+the remote viewport; the button disappears while the keyboard is open and
+comes back on close. Keys send X11 keysyms to the remote desktop through
+desktop.js's `sendKey` (noVNC `RFB.sendKey`): a normal-key tap sends a
+key-down + key-up pair; while Fn is on, the relabeled keys send their Fn
+symbol (Esc, F1–F12). **Shift, Ctrl, Alt and Win are sticky toggles** — the
+first tap sends key-down, the second tap sends key-up (never auto-released),
+and held keys are highlighted via `aria-pressed` (`HeldModifiers` state).
+The Win key is a toggle only while Fn is off; while Fn is on it is just the
+layout-switch button (a held Win modifier is released when Fn turns on). The
+Fn key itself never sends anything, and closing the keyboard (or ending the
+session) sends key-ups for all held modifiers so the remote is never left
+with a key held down.
+
+Two layouts, switched by state (not by DOM visibility tricks):
+
+- **Layout A (default)** — desktop US layout, five rows (backtick/number row
+  → main block → Shift row with ↑ → Ctrl/Fn/Win/Alt + space + Ctrl + arrows
+  + close). **Fn is a latch**: while on, the backtick key is relabeled Esc,
+  the number row becomes F1–F12 (`-` = F11, `=` = F12), Fn is highlighted
+  (aria-pressed) and the Win key turns from the Windows flag into a
+  layout/grid glyph. Toggling Fn off reverts everything.
+- **Layout B** — opened by pressing the grid-glyph Win key (only exists while
+  Fn is on); it **replaces** Layout A entirely: a top row of three buttons
+  (PrtSc — inert, keyboard glyph → back to Layout A with Fn off, ✕ → close
+  keyboard), then the nav cluster (Ins/Del/Home/End/PgUp/PgDn, left) and the
+  standard 5-row numpad (right, NumLock on by default and tappable).
+
+Closing the keyboard (either ✕) always resets to the default state (Fn off,
+Layout A); the keyboard never auto-opens after a reload.
 
 ### Touch navigation model (`touchNav.js`)
 
@@ -170,9 +213,11 @@ Implementation notes (this module intentionally uses noVNC 1.7 internals):
     `server.js` → `gateway()` → generated `/config.js` (`window.MINT_CONFIG`)
     → store → desktop controller → touch navigator.
 11. Persisted client settings go through `public/js/util/storage.js`
-    (namespaced `mint.*`, JSON, best-effort). Currently only the floating
-    gear button's position (`mint.settingsButtonPos`); widget toggles are
-    intentionally in-memory only until the widgets exist.
+    (namespaced `mint.*`, JSON, best-effort): the floating gear button's
+    position (`mint.settingsButtonPos`), the floating keyboard button's
+    position (`mint.keyboardButtonPos`) and the keyboard widget toggle
+    (`mint.keyboardWidgetOn`). The mouseButtons/fps widget toggles remain
+    in-memory only until those widgets exist.
 
 ## 6. Commands
 

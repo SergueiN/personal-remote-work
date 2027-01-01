@@ -44,6 +44,13 @@ export const createDesktopController = ({state, refs, rightClickHoldMs, cursorSi
     const end = (message) => {
         const old = remote;
         remote = null;
+        // Release any toggled modifiers (Shift/Ctrl/Alt/Win) before the socket
+        // goes away, so the remote desktop isn't left with a key held down.
+        const held = state.HeldModifiers.get();
+        if (held.size > 0) {
+            for (const [keysym, code] of held) old?.sendKey(keysym, code, false);
+            state.HeldModifiers.set(new Map());
+        }
         old?.disconnect();
         // Only leave the session screen for the welcome screen when we were
         // actually in a session; a failed pairing stays on its own page.
@@ -137,11 +144,19 @@ export const createDesktopController = ({state, refs, rightClickHoldMs, cursorSi
         });
     };
 
+    // Low-level key send, used by the on-screen keyboard. `down` omitted =
+    // tap (key down followed by key up). noVNC guards on connection state,
+    // so this is a safe no-op outside a live session.
+    const sendKey = (keysym, code, down) => {
+        if (remote) remote.sendKey(keysym, code, down);
+    };
+
     return {
         pairWithPassword,
         pairWithCode,
         attachPasswordSubmit,
         attachCodeSubmit,
+        sendKey,
         end,
     };
 };

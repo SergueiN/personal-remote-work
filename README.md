@@ -46,8 +46,10 @@ npm start
 
 4. on your phone, enter the password or navigate to use the 12 digit code displayed by your terminal
 
-# Other features
+# .env file variables
 
-1. in the .env file, fill in the MINT_PASSWORD to have a default password
+- MINT_PASSWORD=your_password //default password to connect
+- MINT_RIGHT_CLICK_HOLD=0.6 //floating number for the number of seconds for "tap and hold" for a right click.
+- MINT_CURSOR_SIZE=32 //cursor vertical size on the desktop
 
 
