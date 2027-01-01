@@ -41,7 +41,7 @@ phone browser ──HTTPS──▶ Tailscale Serve ──▶ gateway (127.0.0.1:
 | `public/js/components/codePage.js` | Code screen: 12-digit code input + optional new-password box. |
 | `public/js/components/session.js` | Live session screen (viewport + floating settings gear / widget-picker dialog). |
 | `public/js/components/settings.js` | Session-only floating gear button (tap = open popup, drag = reposition, position persisted) + widget-picker `<dialog>` with widget toggles and the red "End Connection" button. |
-| `public/js/components/keyboard.js` | Session on-screen keyboard: floating keyboard button (tap = open, drag = reposition, position persisted, visible while the `keyboard` widget toggle is on) + bottom keyboard overlay with two layouts (see §4). Keys send X11 keysyms to the remote via the desktop controller; Shift/Ctrl/Alt/Win are sticky toggles, Fn sends nothing. |
+| `public/js/components/keyboard.js` | Session on-screen keyboard: floating keyboard button (tap = open, drag = reposition, position persisted, visible while the `keyboard` widget toggle is on) + bottom keyboard overlay with two layouts (see §4). Keys send X11 keysyms to the remote via the desktop controller; Shift/Ctrl/Alt/Win are sticky toggles (the real Shift modifier is sent to the remote; while it is held, character keys are relabeled to their shifted glyphs and the keysym sent on the wire becomes the shifted glyph's keysym — see §4), Fn sends nothing. |
 | `public/js/stores/appStore.js` | The single long-lived app store (`MakeAppStore`): reactive state under `state`, DOM handles under `refs`, controller actions spread in, plus `toggleWidget` / `showCodePage`. |
 | `public/js/vnc/desktop.js` | `createDesktopController({state, refs, rightClickHoldMs, cursorSize})` — owns the RFB connection, pairing fetches, key/text sending, viewport sizing. The only module that talks to the server auth endpoint. |
 | `public/js/vnc/touchNav.js` | `createTouchNavigator({getRemote, holdMs})` — the session-screen touch gesture layer: whole screen as a trackpad, tap/hold clicks, pinch zoom with cursor-anchored viewport (see §4). |
@@ -137,7 +137,17 @@ Two layouts, switched by state (not by DOM visibility tricks):
   + close). **Fn is a latch**: while on, the backtick key is relabeled Esc,
   the number row becomes F1–F12 (`-` = F11, `=` = F12), Fn is highlighted
   (aria-pressed) and the Win key turns from the Windows flag into a
-  layout/grid glyph. Toggling Fn off reverts everything.
+  layout/grid glyph. Toggling Fn off reverts everything. **While the Shift
+  toggle is held**, character keys are relabeled to their US shifted glyphs
+  (digits → `~!@#$%^&*()_+`, letters → uppercase, punctuation → `{ } | : " < >
+  ?`). While Shift is held, character keys also send the **shifted-glyph
+  keysym** on the wire (letters → `XK_A`–`XK_Z`, digits/punctuation → the
+  symbol's keysym, e.g. `1` → `XK_exclam`), not just the visual label —
+  see "Shifted typing" below for why. The real Shift modifier is still held
+  on the remote (sticky toggle), so remote behavior is unchanged. **Fn
+  takes priority**: keys that carry an Fn label (backtick, number row) keep
+  their Esc/F1–F12 labels even when Shift is held; Shift only relabels the
+  other character keys.
 - **Layout B** — opened by pressing the grid-glyph Win key (only exists while
   Fn is on); it **replaces** Layout A entirely: a top row of three buttons
   (PrtSc — inert, keyboard glyph → back to Layout A with Fn off, ✕ → close
@@ -154,6 +164,21 @@ the persisted value and the overlay to 100%.
 
 Closing the keyboard (either ✕) always resets to the default state (Fn off,
 Layout A); the keyboard never auto-opens after a reload.
+
+**Shifted typing (why the wire keysym changes while Shift is held):**
+TigerVNC's x0vncserver (`X0tigervnc` 1.13.1,
+`unix/x0vncserver/XDesktop.cxx`) resolves every incoming keysym to an X11
+keycode via `XkbKeysymToKeycode`, which translates each keycode using the
+*current* modifier state of the remote session. With the sticky Shift toggle
+holding `Shift_L` on the remote, that state includes `ShiftMask`, so the
+`p` keycode translates to `P` — the lowercase keysym `p` that noVNC would
+send never matches, and x0vncserver falls back to `addKeysym()`, which
+**rewrites the entire XKB keymap on every keystroke** (slow typing) and logs
+`Added unknown keysym p to keycode 168`. Sending the shifted-glyph keysym
+(`XK_P` for `p`, `XK_exclam` for `1`, …) while Shift is held makes the
+lookup match the held state, so it succeeds immediately; unshifted keys keep
+sending their base keysym. The real Shift modifier is still held on the
+remote, so what the remote produces is unchanged.
 
 ### Touch navigation model (`touchNav.js`)
 

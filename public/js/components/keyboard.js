@@ -27,8 +27,62 @@ const CHAR_KEYS = {
     '/': ['Slash', 'XK_slash'],
 };
 
-// Single-character key → [DOM code, X11 keysym].
-const resolveCharKey = (ch) => {
+// US shifted characters: what the remote produces for these keys while the
+// on-screen Shift toggle is held. Letters uppercase; keys without a shift
+// variant (⌫, Tab, Enter, arrows, …) pass through unchanged.
+const SHIFT_CHARS = {
+    '`': '~', '-': '_', '=': '+',
+    '1': '!', '2': '@', '3': '#', '4': '$', '5': '%', '6': '^',
+    '7': '&', '8': '*', '9': '(', '0': ')',
+    '[': '{', ']': '}', '\\': '|', ';': ':', '\'': '"',
+    ',': '<', '.': '>', '/': '?',
+};
+const shiftLabel = (label) =>
+    SHIFT_CHARS[label] != null ? SHIFT_CHARS[label]
+    : /^[a-z]$/.test(label) ? label.toUpperCase()
+    : label;
+
+// DOM code of a single-character key (the physical key; Shift never changes
+// it — a real keyboard sends the same code shifted or not).
+const charKeyCode = (ch) =>
+    /[a-z]/.test(ch) ? 'Key' + ch.toUpperCase()
+    : /[0-9]/.test(ch) ? 'Digit' + ch
+    : CHAR_KEYS[ch][0];
+
+// Shifted-glyph keysyms: while the on-screen Shift toggle is held, character
+// keys send the keysym of their US shifted glyph instead of the base keysym
+// (letters → XK_A–XK_Z, handled in resolveCharKey; digits/punctuation → the
+// symbol's keysym, mapped here).
+// This is what keeps shifted typing fast on the remote: TigerVNC's
+// x0vncserver resolves an incoming keysym against the *current* modifier
+// state (XkbKeysymToKeycode), so with the sticky Shift held on the remote a
+// lowercase keysym like 'j' can never match — every keystroke would then
+// fall into addKeysym, which rewrites the whole XKB keymap (or fails once
+// no free keycodes are left: "Could not map key event" + nothing appears).
+// Sending the shifted keysym matches the held state, so the lookup succeeds.
+// The real Shift modifier is still held on the remote, so remote behavior is
+// unchanged. Keys without a shift variant pass through unchanged.
+const SHIFT_KEYSYM_NAMES = {
+    '`': 'XK_asciitilde', '-': 'XK_underscore', '=': 'XK_plus',
+    '1': 'XK_exclam', '2': 'XK_at', '3': 'XK_numbersign', '4': 'XK_dollar',
+    '5': 'XK_percent', '6': 'XK_asciicircum', '7': 'XK_ampersand',
+    '8': 'XK_asterisk', '9': 'XK_parenleft', '0': 'XK_parenright',
+    '[': 'XK_braceleft', ']': 'XK_braceright', '\\': 'XK_bar',
+    ';': 'XK_colon', '\'': 'XK_quotedbl', ',': 'XK_less', '.': 'XK_greater',
+    '/': 'XK_question',
+};
+
+// Single-character key → [DOM code, X11 keysym]. While the Shift toggle is
+// held, character keys send their shifted-glyph keysym (letters → XK_A–
+// XK_Z, digits/punctuation → SHIFT_KEYSYM_NAMES); the DOM code stays the
+// physical key either way.
+const resolveCharKey = (ch, shiftOn) => {
+    if (shiftOn) {
+        if (/[a-z]/.test(ch))
+            return ['Key' + ch.toUpperCase(), KeyTable['XK_' + ch.toUpperCase()]];
+        if (SHIFT_KEYSYM_NAMES[ch] != null)
+            return [charKeyCode(ch), KeyTable[SHIFT_KEYSYM_NAMES[ch]]];
+    }
     if (/[a-z]/.test(ch)) return ['Key' + ch.toUpperCase(), KeyTable['XK_' + ch]];
     if (/[0-9]/.test(ch)) return ['Digit' + ch, KeyTable['XK_' + ch]];
     const [code, keysymName] = CHAR_KEYS[ch];
@@ -76,12 +130,14 @@ const resolveNumpadKey = (key) =>
 
 // Layout A key def → [DOM code, X11 keysym]. While Fn is on, the relabeled
 // keys send their Fn symbol (Esc, F1..F12); the Fn key itself is never sent.
-const resolveAKey = (def, fnOn) => {
+// While the Shift toggle is held, character keys send their shifted-glyph
+// keysym (see SHIFT_KEYSYM_NAMES).
+const resolveAKey = (def, fnOn, shiftOn) => {
     if (fnOn && def.fn != null) {
         return def.fn === 'Esc' ? ['Escape', KeyTable.XK_Escape]
                                 : [def.fn, KeyTable['XK_' + def.fn]];
     }
-    return def.key.length === 1 ? resolveCharKey(def.key)
+    return def.key.length === 1 ? resolveCharKey(def.key, shiftOn)
                                 : NAMED_KEYS[def.key];
 };
 
@@ -230,7 +286,7 @@ const LAYOUT_A_ROWS = [
     ],
 ];
 
-const LayoutAKey = (store, def, fnOn) => {
+const LayoutAKey = (store, def, fnOn, shiftOn) => {
     const attrs = {class: 'kbd-key'};
     let children;
     switch (def.key) {
@@ -260,17 +316,21 @@ const LayoutAKey = (store, def, fnOn) => {
         case 'space':
             attrs.class += ' kbd-space';
             attrs.onClick = () => {
-                const [code, keysym] = resolveAKey(def, fnOn);
+                const [code, keysym] = resolveAKey(def, fnOn, shiftOn);
                 store.pressKey(keysym, code);
             };
             children = [];   // blank space bar
             break;
         default: {
-            // Fn labels replace the normal ones while Fn is on.
-            const label = fnOn && def.fn != null ? def.fn : (def.label != null ? def.label : def.key);
+            // Fn labels take priority while Fn is on; otherwise a held Shift
+            // relabels character keys (digits -> symbols, letters -> uppercase,
+            // punctuation -> their shifted variants). The Fn check comes first,
+            // so top-row keys keep their Esc/F1–F12 labels when both are on.
+            const baseLabel = def.label != null ? def.label : def.key;
+            const label = fnOn && def.fn != null ? def.fn : (shiftOn ? shiftLabel(baseLabel) : baseLabel);
             children = [label];
             attrs.onClick = () => {
-                const [code, keysym] = resolveAKey(def, fnOn);
+                const [code, keysym] = resolveAKey(def, fnOn, shiftOn);
                 store.pressKey(keysym, code);
             };
             break;
@@ -280,13 +340,20 @@ const LayoutAKey = (store, def, fnOn) => {
 };
 
 const LayoutA = (store) => _div({id: 'kbdLayoutA', class: 'kbd-layout'}, [
-    // One region for the whole layout: Fn toggling relabels the affected keys,
-    // swaps the Win glyph and highlights the Fn key.
-    store.state.FnOn.render((fnOn) => _div({class: 'kbd-rows'},
-        LAYOUT_A_ROWS.map((row) => _div({class: 'kbd-row'},
-            row.map((def) => LayoutAKey(store, def, fnOn))
-        ))
-    )),
+    // Two nested regions: Fn toggling relabels the top row (and swaps the Win
+    // glyph); the held-modifier region relabels character keys while Shift is
+    // held. Fn wins on the keys that carry an Fn label. NOTE: the inner
+    // render builder must be an el() CHILD, never the direct return value of
+    // the outer render fn — useValue.set() discards a nested builder's
+    // RENDER object, so only el()'s children loop draws it.
+    store.state.FnOn.render((fnOn) => _div({class: 'kbd-rows'}, [
+        store.state.HeldModifiers.render((held) => {
+            const shiftOn = held.has(KeyTable.XK_Shift_L);
+            return LAYOUT_A_ROWS.map((row) => _div({class: 'kbd-row'},
+                row.map((def) => LayoutAKey(store, def, fnOn, shiftOn))
+            ));
+        })
+    ])),
 ]);
 
 // ---------------------------------------------------------------------------
