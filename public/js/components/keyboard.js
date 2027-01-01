@@ -1,4 +1,4 @@
-import {_button, _div} from '../util/buildUI.js';
+import {_button, _div, _input, useRef} from '../util/buildUI.js';
 import {loadJSON, saveJSON} from '../util/storage.js';
 import KeyTable from '/vnc/core/input/keysym.js';
 
@@ -9,16 +9,31 @@ import KeyTable from '/vnc/core/input/keysym.js';
 // close button are the only keys that send nothing.
 // ---------------------------------------------------------------------------
 
-// DOM code for punctuation keys (letters/digits follow KeyA–KeyZ / Digit0–9).
-const CHAR_CODE = {
-    '`': 'Backquote', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight',
-    '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash',
+// DOM code + noVNC keysym name for punctuation keys (letters/digits follow
+// KeyA–KeyZ / Digit0–9 and XK_a–z / XK_0–9). noVNC names the punctuation
+// keysyms by word, not by the character (XK_minus, not 'XK_-'), so they need
+// an explicit mapping — KeyTable['XK_' + char] would be undefined.
+const CHAR_KEYS = {
+    '`': ['Backquote', 'XK_grave'],
+    '-': ['Minus', 'XK_minus'],
+    '=': ['Equal', 'XK_equal'],
+    '[': ['BracketLeft', 'XK_bracketleft'],
+    ']': ['BracketRight', 'XK_bracketright'],
+    '\\': ['Backslash', 'XK_backslash'],
+    ';': ['Semicolon', 'XK_semicolon'],
+    "'": ['Quote', 'XK_apostrophe'],
+    ',': ['Comma', 'XK_comma'],
+    '.': ['Period', 'XK_period'],
+    '/': ['Slash', 'XK_slash'],
 };
 
-const charCode = (ch) =>
-    /[a-z]/.test(ch) ? 'Key' + ch.toUpperCase()
-        : /[0-9]/.test(ch) ? 'Digit' + ch
-        : CHAR_CODE[ch];
+// Single-character key → [DOM code, X11 keysym].
+const resolveCharKey = (ch) => {
+    if (/[a-z]/.test(ch)) return ['Key' + ch.toUpperCase(), KeyTable['XK_' + ch]];
+    if (/[0-9]/.test(ch)) return ['Digit' + ch, KeyTable['XK_' + ch]];
+    const [code, keysymName] = CHAR_KEYS[ch];
+    return [code, KeyTable[keysymName]];
+};
 
 // Named keys → [DOM code, X11 keysym].
 const NAMED_KEYS = {
@@ -66,7 +81,7 @@ const resolveAKey = (def, fnOn) => {
         return def.fn === 'Esc' ? ['Escape', KeyTable.XK_Escape]
                                 : [def.fn, KeyTable['XK_' + def.fn]];
     }
-    return def.key.length === 1 ? [charCode(def.key), KeyTable['XK_' + def.key]]
+    return def.key.length === 1 ? resolveCharKey(def.key)
                                 : NAMED_KEYS[def.key];
 };
 
@@ -300,6 +315,25 @@ const NumpadKey = (store, def) => {
     return _button(attrs, [def.label != null ? def.label : def.key]);
 };
 
+// Horizontal opacity slider (5–100%) under the nav cluster in Layout B. A
+// plain <input type="range">; its `input` event is attached manually from
+// onLoad because only click/change are wired by the tag helpers (docs P3).
+// Each rebuild creates a fresh element + ref, so listeners never double up.
+const OpacitySlider = (store) => {
+    const sliderRef = useRef(null);
+    return _input({
+        type: 'range',
+        class: 'kbd-opacity',
+        min: '5',
+        max: '100',
+        value: String(store.state.KeyboardOpacity.get()),
+        'aria-label': 'Keyboard opacity',
+        ref: sliderRef,
+        onLoad: () => sliderRef.current.addEventListener('input', (event) =>
+            store.setKeyboardOpacity(event.target.value)),
+    });
+};
+
 const LayoutB = (store) => _div({id: 'kbdLayoutB', class: 'kbd-layout'}, [
     // Top row: PrtSc (inert for now) | keyboard glyph -> Layout A with Fn off | close.
     _div({class: 'kbd-row'}, [
@@ -311,13 +345,18 @@ const LayoutB = (store) => _div({id: 'kbdLayoutB', class: 'kbd-layout'}, [
         _button({class: 'kbd-key', onClick: store.closeKeyboard}, ['✕']),
     ]),
     _div({class: 'kbd-navpad'}, [
-        _div({class: 'kbd-navgrid'}, NAV_CLUSTER.map(([key, label]) => _button({
-            class: 'kbd-key',
-            onClick: () => {
-                const [code, keysym] = NAMED_KEYS[key];
-                store.pressKey(keysym, code);
-            },
-        }, [label]))),
+        // Left column: the nav grid with the opacity slider directly under it
+        // (same width as the nav group).
+        _div({class: 'kbd-navcol'}, [
+            _div({class: 'kbd-navgrid'}, NAV_CLUSTER.map(([key, label]) => _button({
+                class: 'kbd-key',
+                onClick: () => {
+                    const [code, keysym] = NAMED_KEYS[key];
+                    store.pressKey(keysym, code);
+                },
+            }, [label]))),
+            OpacitySlider(store),
+        ]),
         // The NumLock key's highlight reacts to the NumLock value, so it lives
         // in its own display:contents slot (one region per reactive piece).
         _div({class: 'kbd-numpad'}, [
@@ -347,7 +386,13 @@ export const Keyboard = (store) => {
         ]),
         _div({class: 'kbd-slot'}, [
             KeyboardOpen.render((open) => open
-                ? _div({id: 'onScreenKeyboard'}, [
+                ? _div({
+                      id: 'onScreenKeyboard',
+                      ref: store.refs.keyboardOverlay,
+                      // Current opacity at open time; live slider changes go
+                      // through store.setKeyboardOpacity → applyKeyboardOpacity.
+                      style: {opacity: store.state.KeyboardOpacity.get() / 100},
+                  }, [
                       store.state.NumpadOpen.render((numpadOpen) => numpadOpen ? LayoutB(store) : LayoutA(store)),
                   ])
                 : null

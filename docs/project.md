@@ -90,7 +90,9 @@ Everything follows the patterns in `useValueDocumentation.md` (§5.8 / P14):
     by design), plus the on-screen keyboard state: `KeyboardOpen`,
     `KeyboardButtonVisible` (derived:
     `Widgets.keyboard && !KeyboardOpen`, synced by the store actions), `FnOn`,
-    `NumpadOpen`, `NumLock`, `HeldModifiers` (`Map<X11 keysym, DOM code>` of
+    `NumpadOpen`, `NumLock`, `KeyboardOpacity` (5–100%, persisted as
+    `mint.keyboardOpacity`, reset to 100 when the keyboard widget toggle is
+    switched off), `HeldModifiers` (`Map<X11 keysym, DOM code>` of
     the modifier keys currently held on the remote; toggled by the
     Shift/Ctrl/Alt/Win keys, cleared when the keyboard closes or the session
     ends).
@@ -140,7 +142,15 @@ Two layouts, switched by state (not by DOM visibility tricks):
   Fn is on); it **replaces** Layout A entirely: a top row of three buttons
   (PrtSc — inert, keyboard glyph → back to Layout A with Fn off, ✕ → close
   keyboard), then the nav cluster (Ins/Del/Home/End/PgUp/PgDn, left) and the
-  standard 5-row numpad (right, NumLock on by default and tappable).
+  standard 5-row numpad (right, NumLock on by default and tappable), and a
+  horizontal opacity slider (`<input type="range">`, 5–100%) under the nav
+  cluster column (directly under PgUp/PgDn, exactly as wide as the nav group)
+  that sets the overlay's CSS opacity (persisted, see below).
+
+The slider writes through `store.setKeyboardOpacity` (clamped 5–100, saved to
+`mint.keyboardOpacity`, applied to `#onScreenKeyboard` via
+`refs.keyboardOverlay`); toggling the keyboard widget off in settings resets
+the persisted value and the overlay to 100%.
 
 Closing the keyboard (either ✕) always resets to the default state (Fn off,
 Layout A); the keyboard never auto-opens after a reload.
@@ -215,8 +225,10 @@ Implementation notes (this module intentionally uses noVNC 1.7 internals):
 11. Persisted client settings go through `public/js/util/storage.js`
     (namespaced `mint.*`, JSON, best-effort): the floating gear button's
     position (`mint.settingsButtonPos`), the floating keyboard button's
-    position (`mint.keyboardButtonPos`) and the keyboard widget toggle
-    (`mint.keyboardWidgetOn`). The mouseButtons/fps widget toggles remain
+    position (`mint.keyboardButtonPos`), the keyboard widget toggle
+    (`mint.keyboardWidgetOn`) and the on-screen keyboard opacity
+    (`mint.keyboardOpacity`, 5–100, reset to 100 when the widget toggle is
+    switched off). The mouseButtons/fps widget toggles remain
     in-memory only until those widgets exist.
 
 ## 6. Commands
