@@ -279,10 +279,10 @@ const LAYOUT_A_ROWS = [
         {key: 'space', label: ''},
         {key: 'alt', label: 'Alt'},
         {key: 'ctrl', label: 'Ctrl'},
+        {key: 'close', label: '✕'},
         {key: 'left', label: '←'},
         {key: 'down', label: '↓'},
         {key: 'right', label: '→'},
-        {key: 'close', label: '✕'},
     ],
 ];
 

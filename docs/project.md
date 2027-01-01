@@ -133,8 +133,7 @@ with a key held down.
 Two layouts, switched by state (not by DOM visibility tricks):
 
 - **Layout A (default)** — desktop US layout, five rows (backtick/number row
-  → main block → Shift row with ↑ → Ctrl/Fn/Win/Alt + space + Ctrl + arrows
-  + close). **Fn is a latch**: while on, the backtick key is relabeled Esc,
+  → main block → Shift row with ↑ → Ctrl/Fn/Win/Alt + space + Ctrl + close + arrows). **Fn is a latch**: while on, the backtick key is relabeled Esc,
   the number row becomes F1–F12 (`-` = F11, `=` = F12), Fn is highlighted
   (aria-pressed) and the Win key turns from the Windows flag into a
   layout/grid glyph. Toggling Fn off reverts everything. **While the Shift
