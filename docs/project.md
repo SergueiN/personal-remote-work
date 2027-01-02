@@ -41,7 +41,7 @@ phone browser ──HTTPS──▶ Tailscale Serve ──▶ gateway (127.0.0.1:
 | `public/js/components/codePage.js` | Code screen: 12-digit code input + optional new-password box. |
 | `public/js/components/session.js` | Live session screen (viewport + floating settings gear / widget-picker dialog). |
 | `public/js/components/settings.js` | Session-only floating gear button (tap = open popup, drag = reposition, position persisted) + widget-picker `<dialog>` with widget toggles and the red "End Connection" button. |
-| `public/js/components/keyboard.js` | Session on-screen keyboard: floating keyboard button (tap = open, drag = reposition, position persisted, visible while the `keyboard` widget toggle is on) + bottom keyboard overlay with two layouts (see §4). Keys send X11 keysyms to the remote via the desktop controller; Shift/Ctrl/Alt/Win are sticky toggles (the real Shift modifier is sent to the remote; while it is held, character keys are relabeled to their shifted glyphs and the keysym sent on the wire becomes the shifted glyph's keysym — see §4), Fn sends nothing. |
+| `public/js/components/keyboard.js` | Session on-screen keyboard: floating keyboard button (tap = open, drag = reposition, position persisted, visible while the `keyboard` widget toggle is on) + bottom keyboard overlay with two layouts (see §4). Keys send X11 keysyms to the remote via the desktop controller; Shift/Ctrl/Alt/Win are sticky toggles (the real Shift modifier is sent to the remote; while it is held, character keys are relabeled to their shifted glyphs and the keysym sent on the wire becomes the shifted glyph's keysym — see §4), Caps is a latch (the real CapsLock toggle is sent to the remote; while it is on, letters send their uppercase keysym so the remote's lookup matches — see §4), Fn sends nothing. |
 | `public/js/stores/appStore.js` | The single long-lived app store (`MakeAppStore`): reactive state under `state`, DOM handles under `refs`, controller actions spread in, plus `toggleWidget` / `showCodePage`. |
 | `public/js/vnc/desktop.js` | `createDesktopController({state, refs, rightClickHoldMs, cursorSize})` — owns the RFB connection, pairing fetches, key/text sending, viewport sizing. The only module that talks to the server auth endpoint. |
 | `public/js/vnc/touchNav.js` | `createTouchNavigator({getRemote, holdMs})` — the session-screen touch gesture layer: whole screen as a trackpad, tap/hold clicks, pinch zoom with cursor-anchored viewport (see §4). |
@@ -90,7 +90,7 @@ Everything follows the patterns in `useValueDocumentation.md` (§5.8 / P14):
     by design), plus the on-screen keyboard state: `KeyboardOpen`,
     `KeyboardButtonVisible` (derived:
     `Widgets.keyboard && !KeyboardOpen`, synced by the store actions), `FnOn`,
-    `NumpadOpen`, `NumLock`, `KeyboardOpacity` (5–100%, persisted as
+    `NumpadOpen`, `NumLock`, `CapsOn`, `KeyboardOpacity` (5–100%, persisted as
     `mint.keyboardOpacity`, reset to 100 when the keyboard widget toggle is
     switched off), `HeldModifiers` (`Map<X11 keysym, DOM code>` of
     the modifier keys currently held on the remote; toggled by the
@@ -146,7 +146,16 @@ Two layouts, switched by state (not by DOM visibility tricks):
   on the remote (sticky toggle), so remote behavior is unchanged. **Fn
   takes priority**: keys that carry an Fn label (backtick, number row) keep
   their Esc/F1–F12 labels even when Shift is held; Shift only relabels the
-  other character keys.
+  other character keys. **Caps is a latch** (highlighted via `aria-pressed`
+  while on, state in `CapsOn`): tapping it sends the real `XK_Caps_Lock`
+  toggle to the remote, which flips the remote's own CapsLock state. While
+  `CapsOn`, letter keys send their **uppercase keysym** on the wire (the
+  effective case is `shiftOn !== capsOn`, exactly like a real keyboard:
+  Caps on + Shift held yields lowercase) so the remote's
+  `XkbKeysymToKeycode` lookup matches its current modifier state — without
+  this, typing a letter after Caps produces `Failure adding new keysym`
+  (same root cause as the Shift fix, see below). Digits/punctuation are not
+  affected by CapsLock and keep their normal behavior.
 - **Layout B** — opened by pressing the grid-glyph Win key (only exists while
   Fn is on); it **replaces** Layout A entirely: a top row of three buttons
   (PrtSc — inert, keyboard glyph → back to Layout A with Fn off, ✕ → close
@@ -178,6 +187,17 @@ send never matches, and x0vncserver falls back to `addKeysym()`, which
 lookup match the held state, so it succeeds immediately; unshifted keys keep
 sending their base keysym. The real Shift modifier is still held on the
 remote, so what the remote produces is unchanged.
+
+**CapsLock typing (same mechanism):** the on-screen Caps key sends the real
+`XK_Caps_Lock` tap, so the remote's CapsLock state toggles for real. With
+CapsLock active on the remote, the letter keys' first level *is* the
+uppercase glyph, so an incoming lowercase keysym (`0x61` = `a`) can never
+resolve and x0vncserver falls into `addKeysym` — which fails with
+`Failure adding new keysym 0x61` once no free keycodes remain. The fix is
+the same as for Shift: while the local `CapsOn` latch is on, letter keys
+send the uppercase keysym (`XK_A`–`XK_Z`), matching the remote's state.
+With Caps on **and** the Shift toggle held, letters send the lowercase keysym
+again (effective case = `shiftOn !== capsOn`), mirroring a real keyboard.
 
 ### Touch navigation model (`touchNav.js`)
 

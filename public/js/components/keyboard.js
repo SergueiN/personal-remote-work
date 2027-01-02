@@ -76,14 +76,21 @@ const SHIFT_KEYSYM_NAMES = {
 // held, character keys send their shifted-glyph keysym (letters → XK_A–
 // XK_Z, digits/punctuation → SHIFT_KEYSYM_NAMES); the DOM code stays the
 // physical key either way.
-const resolveCharKey = (ch, shiftOn) => {
-    if (shiftOn) {
-        if (/[a-z]/.test(ch))
-            return ['Key' + ch.toUpperCase(), KeyTable['XK_' + ch.toUpperCase()]];
-        if (SHIFT_KEYSYM_NAMES[ch] != null)
-            return [charKeyCode(ch), KeyTable[SHIFT_KEYSYM_NAMES[ch]]];
+//
+// capsOn participates for letters only: the effective case is
+// shiftOn !== capsOn, exactly like a real keyboard (Caps on + Shift held
+// yields lowercase). The wire keysym must match the remote's modifier state
+// (see docs/project.md "Shifted typing"): with CapsLock active on the
+// remote, a lowercase letter keysym can never resolve (the key now maps to
+// the uppercase glyph), so while Caps is on letters send their uppercase
+// keysym, and with Caps on + Shift held they send lowercase again.
+const resolveCharKey = (ch, shiftOn, capsOn) => {
+    if (/[a-z]/.test(ch)) {
+        const upper = shiftOn !== capsOn;
+        return ['Key' + ch.toUpperCase(), KeyTable['XK_' + (upper ? ch.toUpperCase() : ch)]];
     }
-    if (/[a-z]/.test(ch)) return ['Key' + ch.toUpperCase(), KeyTable['XK_' + ch]];
+    if (shiftOn && SHIFT_KEYSYM_NAMES[ch] != null)
+        return [charKeyCode(ch), KeyTable[SHIFT_KEYSYM_NAMES[ch]]];
     if (/[0-9]/.test(ch)) return ['Digit' + ch, KeyTable['XK_' + ch]];
     const [code, keysymName] = CHAR_KEYS[ch];
     return [code, KeyTable[keysymName]];
@@ -131,13 +138,14 @@ const resolveNumpadKey = (key) =>
 // Layout A key def → [DOM code, X11 keysym]. While Fn is on, the relabeled
 // keys send their Fn symbol (Esc, F1..F12); the Fn key itself is never sent.
 // While the Shift toggle is held, character keys send their shifted-glyph
-// keysym (see SHIFT_KEYSYM_NAMES).
-const resolveAKey = (def, fnOn, shiftOn) => {
+// keysym (see SHIFT_KEYSYM_NAMES); while CapsLock is on, letters send their
+// uppercase keysym (effective case = shiftOn !== capsOn).
+const resolveAKey = (def, fnOn, shiftOn, capsOn) => {
     if (fnOn && def.fn != null) {
         return def.fn === 'Esc' ? ['Escape', KeyTable.XK_Escape]
                                 : [def.fn, KeyTable['XK_' + def.fn]];
     }
-    return def.key.length === 1 ? resolveCharKey(def.key, shiftOn)
+    return def.key.length === 1 ? resolveCharKey(def.key, shiftOn, capsOn)
                                 : NAMED_KEYS[def.key];
 };
 
@@ -301,6 +309,16 @@ const LayoutAKey = (store, def, fnOn, shiftOn) => {
         case 'alt':
             // Toggle modifiers: highlighted while held on the remote.
             return HeldModifierKey(store, def, [def.label]);
+        case 'caps':
+            // CapsLock latch: highlighted while Caps is on. The tap flips the
+            // remote's real CapsLock state (see store.toggleCaps).
+            return _div({class: 'kbd-slot'}, [
+                store.state.CapsOn.render((on) => _button({
+                    class: 'kbd-key',
+                    'aria-pressed': String(on),
+                    onClick: store.toggleCaps,
+                }, [def.label])),
+            ]);
         case 'win':
             // Flag + toggle modifier while Fn is off; grid glyph that opens
             // Layout B while Fn is on (no longer a toggle then).
@@ -316,7 +334,7 @@ const LayoutAKey = (store, def, fnOn, shiftOn) => {
         case 'space':
             attrs.class += ' kbd-space';
             attrs.onClick = () => {
-                const [code, keysym] = resolveAKey(def, fnOn, shiftOn);
+                const [code, keysym] = resolveAKey(def, fnOn, shiftOn, store.state.CapsOn.get());
                 store.pressKey(keysym, code);
             };
             children = [];   // blank space bar
@@ -330,7 +348,10 @@ const LayoutAKey = (store, def, fnOn, shiftOn) => {
             const label = fnOn && def.fn != null ? def.fn : (shiftOn ? shiftLabel(baseLabel) : baseLabel);
             children = [label];
             attrs.onClick = () => {
-                const [code, keysym] = resolveAKey(def, fnOn, shiftOn);
+                // CapsOn is read at click time (not captured at render time):
+                // toggling it only needs to re-render the Caps button itself,
+                // not every character key.
+                const [code, keysym] = resolveAKey(def, fnOn, shiftOn, store.state.CapsOn.get());
                 store.pressKey(keysym, code);
             };
             break;

@@ -28,6 +28,7 @@ export const MakeAppStore = () => {
         FnOn: useValue(false),           // Fn latch: ` -> Esc, number row -> F1..F12
         NumpadOpen: useValue(false),     // Layout B (nav cluster + numpad) visible
         NumLock: useValue(true),          // num-lock indicator state, on by default
+        CapsOn: useValue(false),          // caps-lock indicator state, off by default
         // Opacity of the on-screen keyboard overlay (5–100%), persisted
         // (mint.keyboardOpacity). Reset to 100% whenever the keyboard widget
         // toggle is switched off in settings.
@@ -166,6 +167,15 @@ export const MakeAppStore = () => {
         toggleNumLock: () => {
             desktop.sendKey(KeyTable.XK_Num_Lock, 'NumLock');
             state.NumLock.set(!state.NumLock.get());
+        },
+        // CapsLock: send the keysym tap (the remote toggles its own state) and
+        // flip the local indicator. While CapsOn, character keys send their
+        // uppercase keysym so the remote's XkbKeysymToKeycode lookup matches
+        // the remote's active CapsLock state (same reason as the Shift fix —
+        // see docs/project.md "Shifted typing").
+        toggleCaps: () => {
+            desktop.sendKey(KeyTable.XK_Caps_Lock, 'CapsLock');
+            state.CapsOn.set(!state.CapsOn.get());
         },
         showCodePage: () => state.View.set("CODE"),
     };
