@@ -6,7 +6,7 @@ import KeyTable from '/vnc/core/input/keysym.js';
 // Key → wire mapping. Every key on the overlay resolves to an X11 keysym plus
 // the DOM `code` string noVNC uses for scancode lookup (scancodes only matter
 // for QEMU-extended-key-event servers; TigerVNC uses the keysym). Fn and the
-// close button are the only keys that send nothing.
+// close button and the temporary-hide key send nothing.
 // ---------------------------------------------------------------------------
 
 // DOM code + noVNC keysym name for punctuation keys (letters/digits follow
@@ -164,12 +164,45 @@ const HeldModifierKey = (store, def, children) => {
     ]);
 };
 
+// Temporary-hide key (eye icon): while the pointer is held on it, the whole
+// keyboard overlay is hidden (visibility:hidden); on release it's visible
+// again. pointerdown/pointerup are attached from onLoad (the tag helpers only
+// wire click/change, docs P3). Each rebuild creates a fresh element + ref, so
+// listeners never double up; the release listeners are window-level and removed
+// after each press, so the keyboard also reappears when the finger slides off
+// the key before lifting.
+const HoldToHideKey = (store) => {
+    const btnRef = useRef(null);
+    return _button({
+        class: 'kbd-key',
+        'aria-label': 'Hold to hide keyboard',
+        ref: btnRef,
+        onLoad: () => {
+            const btn = btnRef.current;
+            const overlay = store.refs.keyboardOverlay.current;
+            if (!btn || !overlay) return;
+            const release = () => {
+                overlay.style.visibility = '';
+                window.removeEventListener('pointerup', release);
+                window.removeEventListener('pointercancel', release);
+            };
+            btn.addEventListener('pointerdown', (event) => {
+                event.preventDefault();
+                overlay.style.visibility = 'hidden';
+                window.addEventListener('pointerup', release);
+                window.addEventListener('pointercancel', release);
+            });
+        },
+    }, [EYE_SVG]);
+};
+
 // Inline SVG icons (same approach as the gear in settings.js).
 // The Win key shows the Windows flag by default; while Fn is toggled on it
 // turns into a layout/grid glyph, and pressing it opens Layout B (nav cluster
 // + numpad). The keyboard glyph is Layout B's "back to default layout" button.
 const WIN_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.6l7.6-1.6v7.5H3zM12.1 3.7L21 1.9v9.6h-8.9zM3 12.4h7.6v7.5L3 18.3zM12.1 12.4H21V22l-8.9-1.8z"/></svg>';
 const GRID_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3h5v5H3zM9.5 3h5v5h-5zM16 3h5v5h-5zM3 9.5h5v5H3zM9.5 9.5h5v5h-5zM16 9.5h5v5h-5zM3 16h5v5H3zM9.5 16h5v5h-5zM16 16h5v5h-5z"/></svg>';
+const EYE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const KEYBOARD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9.7 10h.01M13.4 10h.01M17.5 10h.01M6 13h.01M17.5 13h.01M9 14.5h6"/></svg>';
 
 const BUTTON_SIZE = 52;   // keep in sync with #keyboardButton in style.css
@@ -286,7 +319,7 @@ const LAYOUT_A_ROWS = [
         {key: 'alt', label: 'Alt'},
         {key: 'space', label: ''},
         {key: 'alt', label: 'Alt'},
-        {key: 'ctrl', label: 'Ctrl'},
+        {key: 'hide'},
         {key: 'close', label: '✕'},
         {key: 'left', label: '←'},
         {key: 'down', label: '↓'},
@@ -327,6 +360,14 @@ const LayoutAKey = (store, def, fnOn, shiftOn) => {
                 return _button(attrs, [GRID_SVG]);
             }
             return HeldModifierKey(store, def, [WIN_SVG]);
+        case 'hide':
+            // Temporary hide: while the pointer is held on this key the whole
+            // overlay gets visibility:hidden; releasing restores it. The
+            // release listener is window-level so the keyboard comes back even
+            // if the finger slides off the key. The button itself lives inside
+            // the hidden overlay, hence the window-level listeners (not the
+            // button's own pointerup).
+            return HoldToHideKey(store);
         case 'close':
             attrs.onClick = store.closeKeyboard;
             children = [def.label];
