@@ -1,4 +1,4 @@
-import {_button, _div, _input, useRef} from '../util/buildUI.js';
+import {_button, _div, _input, _span, useRef} from '../util/buildUI.js';
 import {loadJSON, saveJSON} from '../util/storage.js';
 import KeyTable from '/vnc/core/input/keysym.js';
 
@@ -41,6 +41,24 @@ const shiftLabel = (label) =>
     SHIFT_CHARS[label] != null ? SHIFT_CHARS[label]
     : /^[a-z]$/.test(label) ? label.toUpperCase()
     : label;
+
+// Typed-text mirror box helpers.
+// The box is a local mirror of what a textbox would show: letters follow the
+// effective case (shiftOn !== capsOn, exactly like the wire keysym), digits/
+// punctuation follow the Shift toggle. Returns null for keys that insert
+// nothing; the caller filters out Fn-relabeled keys and the named keys that
+// act on the box (Backspace/Delete/arrows/Enter/Tab) separately.
+const typedTextFor = (ch, shiftOn, capsOn) => {
+    if (ch.length !== 1) return null;
+    if (/[a-z]/.test(ch)) return shiftOn !== capsOn ? ch.toUpperCase() : ch;
+    if (shiftOn && SHIFT_CHARS[ch] != null) return SHIFT_CHARS[ch];
+    return ch;
+};
+
+// The box draws text via innerHTML (buildUI string-child path), so typed
+// <, > and & must be escaped or they would parse as markup.
+const escapeHtml = (s) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // DOM code of a single-character key (the physical key; Shift never changes
 // it — a real keyboard sends the same code shifted or not).
@@ -377,6 +395,7 @@ const LayoutAKey = (store, def, fnOn, shiftOn) => {
             attrs.onClick = () => {
                 const [code, keysym] = resolveAKey(def, fnOn, shiftOn, store.state.CapsOn.get());
                 store.pressKey(keysym, code);
+                store.typeChar(' ');
             };
             children = [];   // blank space bar
             break;
@@ -392,8 +411,21 @@ const LayoutAKey = (store, def, fnOn, shiftOn) => {
                 // CapsOn is read at click time (not captured at render time):
                 // toggling it only needs to re-render the Caps button itself,
                 // not every character key.
-                const [code, keysym] = resolveAKey(def, fnOn, shiftOn, store.state.CapsOn.get());
+                const capsOn = store.state.CapsOn.get();
+                const [code, keysym] = resolveAKey(def, fnOn, shiftOn, capsOn);
                 store.pressKey(keysym, code);
+                // Mirror the keystroke in the local typed-text box. Fn-relabeled
+                // keys send Esc/F1–F12 (nothing a textbox would show); the named
+                // keys act on the box instead of inserting text.
+                if (fnOn && def.fn != null) return;
+                if (def.key === 'backspace') store.typeBackspace();
+                else if (def.key === 'enter') store.typeChar('↵');
+                else if (def.key === 'left') store.moveTypedCursor(-1);
+                else if (def.key === 'right') store.moveTypedCursor(1);
+                else {
+                    const ch = typedTextFor(def.key, shiftOn, capsOn);
+                    if (ch != null) store.typeChar(ch);
+                }
             };
             break;
         }
@@ -439,7 +471,13 @@ const NumpadKey = (store, def) => {
         attrs.onClick = store.toggleNumLock;
     } else {
         const [code, keysym] = resolveNumpadKey(def.key);
-        attrs.onClick = () => store.pressKey(keysym, code);
+        attrs.onClick = () => {
+            store.pressKey(keysym, code);
+            // Mirror in the typed-text box: numpad characters insert themselves,
+            // the numpad Enter shows the ↵ glyph.
+            if (def.key === 'enter') store.typeChar('↵');
+            else if (def.key.length === 1) store.typeChar(def.key);
+        };
     }
     return _button(attrs, [def.label != null ? def.label : def.key]);
 };
@@ -482,6 +520,9 @@ const LayoutB = (store) => _div({id: 'kbdLayoutB', class: 'kbd-layout'}, [
                 onClick: () => {
                     const [code, keysym] = NAMED_KEYS[key];
                     store.pressKey(keysym, code);
+                    // Del also removes the character at the fake cursor in the
+                    // typed-text box (the other nav keys don't touch it).
+                    if (key === 'del') store.typeDelete();
                 },
             }, [label]))),
             OpacitySlider(store),
@@ -505,6 +546,36 @@ const LayoutB = (store) => _div({id: 'kbdLayoutB', class: 'kbd-layout'}, [
 // keyboard is closed) and the keyboard overlay (fixed at the bottom of the
 // screen, on top of the remote viewport).
 // ---------------------------------------------------------------------------
+// One-line local mirror of the typed characters (letters/digits/symbols/
+// space insert; Enter shows the ↵ glyph; Backspace/Delete/←/→ act on the fake
+// cursor). It is a child of #onScreenKeyboard, so the temporary-hide key hides
+// it together with the rest of the overlay. TypedBuffer is a single object
+// value ({text, cursor}) so one set() rebuilds the whole box region once.
+// The caret span keeps itself scrolled into view via onLoad (the region is
+// rebuilt on every keystroke, so onLoad runs again each time).
+const TypedBox = (store) => {
+    const caretRef = useRef(null);
+    return _div({id: 'kbdTypedBox'}, [
+        _div({class: 'kbd-typed-text'}, [
+            store.state.TypedBuffer.render(({text, cursor}) => [
+                _span({}, [escapeHtml(text.slice(0, cursor))]),
+                _span({
+                    class: 'kbd-caret',
+                    ref: caretRef,
+                    onLoad: () => {
+                        const caret = caretRef.current;
+                        const box = caret && caret.parentElement;
+                        if (box) box.scrollLeft = Math.max(0, caret.offsetLeft - box.clientWidth / 2);
+                    },
+                }),
+                _span({}, [escapeHtml(text.slice(cursor))]),
+            ]),
+        ]),
+        _button({class: 'kbd-key kbd-typed-clear', onClick: store.clearTypedBuffer}, ['Clear']),
+    ]);
+};
+
+// ---------------------------------------------------------------------------
 export const Keyboard = (store) => {
     const {state: {KeyboardOpen, KeyboardButtonVisible}} = store;
     return [
@@ -522,6 +593,7 @@ export const Keyboard = (store) => {
                       // through store.setKeyboardOpacity → applyKeyboardOpacity.
                       style: {opacity: store.state.KeyboardOpacity.get() / 100},
                   }, [
+                      TypedBox(store),
                       store.state.NumpadOpen.render((numpadOpen) => numpadOpen ? LayoutB(store) : LayoutA(store)),
                   ])
                 : null

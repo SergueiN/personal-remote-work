@@ -92,7 +92,9 @@ Everything follows the patterns in `useValueDocumentation.md` (§5.8 / P14):
     `Widgets.keyboard && !KeyboardOpen`, synced by the store actions), `FnOn`,
     `NumpadOpen`, `NumLock`, `CapsOn`, `KeyboardOpacity` (5–100%, persisted as
     `mint.keyboardOpacity`, reset to 100 when the keyboard widget toggle is
-    switched off), `HeldModifiers` (`Map<X11 keysym, DOM code>` of
+    switched off), `TypedBuffer` (`{text, cursor}` — the local typed-text
+    mirror box shown above the keyboard layouts; cleared when the keyboard
+    closes), `HeldModifiers` (`Map<X11 keysym, DOM code>` of
     the modifier keys currently held on the remote; toggled by the
     Shift/Ctrl/Alt/Win keys, cleared when the keyboard closes or the session
     ends).
@@ -118,7 +120,20 @@ The `keyboard` widget toggle (persisted, `mint.keyboardWidgetOn`) shows a
 floating keyboard button (same drag/tap gesture + persisted position as the
 gear, default top-left). Tapping it opens a fixed bottom overlay on top of
 the remote viewport; the button disappears while the keyboard is open and
-comes back on close. Keys send X11 keysyms to the remote desktop through
+comes back on close. A one-line **typed-text mirror box** (`#kbdTypedBox`,
+first row of the overlay, hidden together with it by the temporary-hide eye
+key) echoes locally what is typed: letters/digits/punctuation/space insert
+their effective character (letter case follows `shiftOn !== capsOn`, the same
+rule as the wire keysym; Shift relabels digits/punctuation to their US shifted
+glyph), Enter (both layouts) inserts the glyph `↵`, Tab/Backspace/Delete/
+←/→/Fn-relabeled F-keys insert nothing — Backspace removes the character
+before the fake cursor, Layout B's Del removes the character at it, and the
+arrow keys move the cursor (clamped to the text). A Clear button on the right
+empties the box and resets the cursor. The cursor is a thin mint bar that
+blinks (CSS) and scrolls itself into view; typed text is escaped before it is
+drawn (the box renders via innerHTML). The buffer lives in `state.TypedBuffer`
+(one object value, so a single `set()` rebuilds the box region once) and is
+cleared by `closeKeyboard`. Keys send X11 keysyms to the remote desktop through
 desktop.js's `sendKey` (noVNC `RFB.sendKey`): a normal-key tap sends a
 key-down + key-up pair; while Fn is on, the relabeled keys send their Fn
 symbol (Esc, F1–F12). **Shift, Ctrl, Alt and Win are sticky toggles** — the

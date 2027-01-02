@@ -33,6 +33,12 @@ export const MakeAppStore = () => {
         // (mint.keyboardOpacity). Reset to 100% whenever the keyboard widget
         // toggle is switched off in settings.
         KeyboardOpacity: useValue(clampOpacity(loadJSON('keyboardOpacity', 100))),
+        // Local mirror of what the user types with the on-screen keyboard:
+        // {text, cursor}. Letters/digits/punctuation/space insert their
+        // effective character (Caps+Shift decide letter case, exactly like a
+        // textbox), Enter inserts the glyph ↵, Backspace/Delete/arrows move or
+        // erase around the fake cursor. Cleared when the keyboard closes.
+        TypedBuffer: useValue({text: '', cursor: 0}),
         // Modifier keys held on the remote desktop (Shift/Ctrl/Alt/Win are
         // toggles: first tap sends key-down, second tap sends key-up).
         // Map<X11 keysym (number), DOM code (string)>. Replaced with a new
@@ -87,6 +93,10 @@ export const MakeAppStore = () => {
         state.HeldModifiers.set(next);
     };
 
+    // --- Typed-text mirror box (local only; never sent to the remote) ---
+    const EMPTY_TYPED = {text: '', cursor: 0};
+    const setTyped = (fn) => state.TypedBuffer.set(fn(state.TypedBuffer.get()));
+
     // Send key-ups for every held modifier and clear the set.
     const releaseHeldModifiers = () => {
         const held = state.HeldModifiers.get();
@@ -130,12 +140,28 @@ export const MakeAppStore = () => {
             state.KeyboardOpen.set(false);
             state.FnOn.set(false);
             state.NumpadOpen.set(false);
+            state.TypedBuffer.set(EMPTY_TYPED);
             releaseHeldModifiers();
             syncKeyboardButton();
         },
         releaseHeldModifiers,
         // Tap a normal key: send a key-down + key-up pair to the remote.
         pressKey: (keysym, code) => desktop.sendKey(keysym, code),
+        // --- Typed-text mirror box actions (see TypedBuffer state) ---
+        // Insert one character at the fake cursor and advance it.
+        typeChar: (ch) => setTyped(({text, cursor}) =>
+            ({text: text.slice(0, cursor) + ch + text.slice(cursor), cursor: cursor + 1})),
+        // Backspace: remove the character before the cursor (no-op at 0).
+        typeBackspace: () => setTyped(({text, cursor}) =>
+            cursor === 0 ? {text, cursor} : {text: text.slice(0, cursor - 1) + text.slice(cursor), cursor: cursor - 1}),
+        // Delete: remove the character at the cursor (no-op at the end).
+        typeDelete: () => setTyped(({text, cursor}) =>
+            cursor === text.length ? {text, cursor} : {text: text.slice(0, cursor) + text.slice(cursor + 1), cursor}),
+        // Move the fake cursor by delta, clamped to [0, text.length].
+        moveTypedCursor: (delta) => setTyped(({text, cursor}) =>
+            ({text, cursor: Math.min(Math.max(cursor + delta, 0), text.length)})),
+        // Clear button: empty text, cursor back to 0.
+        clearTypedBuffer: () => state.TypedBuffer.set(EMPTY_TYPED),
         // Toggle a modifier (Shift/Ctrl/Alt/Win): first tap sends key-down,
         // second tap sends key-up. Never auto-released (sticky by design).
         toggleModifier: (keysym, code) => {
